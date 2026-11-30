@@ -19,6 +19,7 @@ import { roomFromUrl } from '../net/net';
 import { Hud } from './hud/Hud';
 import { Status } from './Status';
 import { useSheetKeys } from './useSheetKeys';
+import { MUSIC_CREDITS } from '../audio/score';
 
 const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
 
@@ -157,6 +158,7 @@ const CODEX: { id: string; title: string; jp: string; body: string | (() => stri
   { id: 'hands', title: 'Bare hands', jp: '拳', body: () => `Everyone can fight without a Technique. ${keyLabel('punch')} throws a jab, a cross and a hook; keep pressing to chain them. A body flinches from only so many blows in a row before it fights through them, and a jab will not stop a blow it has already committed to. ${keyLabel('strike')} draws part of your aura into one fist: slower and heavier, it goes through a guard and throws the body down. It spends from the same pool as ${keyLabel('aura')}, the share notched on the aura bar. With a layer or a field open it draws on the field's time instead, which costs less, and in the layer the fist is already wrapped and lands harder. With too little aura, the fist stays empty.` },
   { id: 'kuroda', title: 'The Kuroda', jp: '黒田', body: 'A fighting lineage that keeps doors for the underworld houses. Their Technique manifests a volatile liquid and sets it alight.', after: 'kuroda' },
   { id: 'views', title: 'Camera', jp: '視点', body: () => `${keyLabel('camera')} cycles the view. Top-down: you move with the screen and aim with the cursor. Over the shoulder: the camera follows the mouse and you aim at the crosshair. First person: the sign is in your own hands.` },
+  { id: 'credits', title: 'Credits', jp: '謝辞', body: () => `Music: ${MUSIC_CREDITS.map((c) => `"${c.title}" by ${c.author}, ${c.license}, ${c.page}`).join('; ')}. The ambience is CC0 field recordings from Freesound, and the effects are CC0 sounds from Kenney. CREDITS.md in the game's repository lists every asset and its source.` },
 ];
 
 const TAB_JP: Record<PauseTab, string> = { menu: '一時停止', settings: '設定', controls: '操作', codex: '事典', map: '地図' };

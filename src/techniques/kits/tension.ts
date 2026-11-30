@@ -208,10 +208,10 @@ function release(ctx: AbilityContext): void {
   const rel = nextRelease();
   let hits = 0;
   let any = false;
-  for (const s of [...lines.list]) {
-    if (s.loose > 0) continue;
+  const set = lines.list.filter((s) => s.loose <= 0);
+  for (const s of set) {
     any = true;
-    hits += discharge(ctx, s, c, rel);
+    hits += discharge(ctx, s, c, rel, set.length === 1);
   }
   if (!any) return;
   g.audio.play('tension.snap', { at: handPoint(g), weight: c });
@@ -226,9 +226,11 @@ function release(ctx: AbilityContext): void {
 // One line let go. It whips across whatever stands on it. What it holds at
 // either end is pulled toward the other end: a body yanked off its feet, a
 // prop flung along the line and past it (from the hand, out along the aim).
-// A line from the hand to an anchor above the caster hauls them up to it.
+// A lone line from the hand to a fixed anchor hauls the caster to it: up
+// onto a ledge above, or along the ground to a pin or a wall. Several lines
+// let go at once are a web, and only whip.
 // A line between two fixed anchors stands, worn by the release.
-function discharge(ctx: AbilityContext, s: Strand, c: number, rel: number): number {
+function discharge(ctx: AbilityContext, s: Strand, c: number, rel: number, lone: boolean): number {
   const g = ctx.game;
   const f = c * s.power;
   const pa = anchorPoint(g, s.a), pb = anchorPoint(g, s.b);
@@ -244,7 +246,7 @@ function discharge(ctx: AbilityContext, s: Strand, c: number, rel: number): numb
   }
   g.vfx.trail([pa, pa.clone().lerp(pb, 0.5).add(new THREE.Vector3(0, 0.15, 0)), pb], 0xffffff, 0.1, 0.12);
   g.vfx.after(0.04, () => g.vfx.trail([pa, pb], COLOR, 0.08, 0.18));
-  if (s.a.kind === 'hand' && s.b.kind === 'fixed' && pb.y - g.player.position.y > 1.2 && pb.distanceTo(g.player.position) > 2.2) {
+  if (s.a.kind === 'hand' && s.b.kind === 'fixed' && pb.distanceTo(g.player.position) > 2.2 && (lone || pb.y - g.player.position.y > 1.2)) {
     drop(g, s, 'spent');
     haulTo(g, pb);
     g.mastery.gainPassive('tension', 'control', 0.004);
@@ -384,7 +386,7 @@ function drawnWorld(ctx: AbilityContext): CastResult {
     lines.slung.push({ prop: p, left: 1.2, dmg: 18 + p.def.mass * 0.6, hit: new Set(), release: rel });
     g.vfx.trail([hand, p.mesh.position.clone()], COLOR, 0.08, 0.35);
   }
-  for (const s of [...lines.list]) { hits += discharge(ctx, s, 1, rel); if (lines.list.includes(s)) drop(g, s, 'spent'); }
+  for (const s of [...lines.list]) { hits += discharge(ctx, s, 1, rel, false); if (lines.list.includes(s)) drop(g, s, 'spent'); }
   // The caster is a strand of their own network.
   if (n > 0) g.combat.hurtPlayer(g.combat.maxHp * Math.min(0.25, 0.025 * n), { self: true });
   g.vfx.ring(center.clone().add(new THREE.Vector3(0, 0.1, 0)), COLOR, radius * 1.1, 0.4, 0.6);

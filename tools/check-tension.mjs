@@ -263,6 +263,21 @@ for (const view of ['third', 'top']) {
   await strip(`haul-${view}`);
 }
 
+console.log('\na line to the floor ahead pulls the caster along to it');
+for (const view of ['top', 'third']) {
+  await fresh(view, [0, 0, 1]);
+  const start = await P();
+  const floor = [start[0], start[1], start[2] + 7];
+  await thread(floor);
+  L = await lines();
+  check(L.length === 1 && L[0].at[1][1] < start[1] + 1.2, `${view}: the line catches low, at the floor (${L[0]?.at[1].map((n) => n.toFixed(1)).join(', ')})`);
+  await ready(); await api((g) => g.cast('secondary'));
+  await step(90);
+  const end = await P();
+  const moved = Math.hypot(end[0] - start[0], end[2] - start[2]);
+  check(moved > 4, `${view}: the caster is pulled toward it (${moved.toFixed(1)} m of 7)`);
+}
+
 // ---------------------------------------------------------------- slack
 console.log('\nSlack spoils a wind-up');
 await fresh('third');

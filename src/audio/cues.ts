@@ -366,7 +366,7 @@ export const CUES = {
   'aura.retract': sfx([Y('whoosh', { dur: 0.6, f0: 2000, f1: 200, peak: 0.2 }, { gain: 0.85 }), Y('tone', { f: 392, glide: 130, dur: 0.6 }, { gain: 0.16 })], { net: true }),
   'aura.collapse': sfx([S(GLASS_H, 0.68, { pitch: 0.8 }), Y('crack', { dur: 0.12, hp: 1600 }, { gain: 0.48 }), Y('tinkle', { count: 20, spread: 0.9, lo: 1200 }, { gain: 0.64 }), Y('boom', { f0: 100, f1: 34, dur: 0.8 }, { gain: 0.56 })], { wet: 0.5, net: true, duck: 0.6 }),
   'aura.denied': ui([S('error_004', 0.25, { pitch: 0.8 })]),
-  // Bare hands (src/combat/melee.ts). Each blow cuts its own air: a jab a
+  // Bare hands (src/combat/fight.ts). Each blow cuts its own air: a jab a
   // quick tight swish, a cross a fuller one, a hook a wide low sweep and the
   // sleeve dragging after it. One that lands adds its own impact, from a light
   // smack to a heavy thump; one that finds nothing ends on the sleeve's snap.

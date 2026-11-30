@@ -102,7 +102,7 @@ export class Hands {
   // A beat of Technique-coloured light on the hands, set by
   // the full sign on its seal and release keys and decaying over a few frames.
   private pulseT = 0;
-  // Aura drawn into the fists (src/combat/melee.ts), asked for each frame it
+  // Aura drawn into the fists (src/combat/fight.ts), asked for each frame it
   // shows like the strings, in the aura's colour; and whether the gesture
   // playing lights the hands with the Technique (a bare-hand blow does not).
   private flareAmt = { want: 0, now: 0 };

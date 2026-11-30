@@ -15,7 +15,7 @@ import type { Pick } from './clash';
 import { pick } from '../hands/gestures';
 import type { GestureVariant } from '../mastery/mastery';
 import { cutsceneTiming, enemyActor, playerActor, type CutsceneDef } from '../cutscene/cutscene';
-import type { MeleeWeight } from '../combat/melee';
+import type { MeleeWeight } from '../combat/rules';
 
 const kitOfCutscene = (id: string) => Object.values(KITS).find((k) => k.cutscene.id === id) ?? null;
 
@@ -273,8 +273,9 @@ export class Net {
         const from = new THREE.Vector3(...m.from);
         // This player's own defences decide what gets through: the same
         // rules as a hit from anything else in the compound.
-        // In a Maximum Output's cutscene only its caster's blow lands.
-        const taken = g.combat.hurtPlayer(m.amount, { from, kinetic: true, pvp: true, cutscene: g.cutscenes.role === 'target' && g.cutscenes.partner === m.by, melee: !!m.m, pierce: m.m === 2 });
+        // In a Maximum Output's cutscene only its caster's blow lands. A
+        // bare-hand blow pushes by its own knock (src/combat/rules.ts) alone.
+        const taken = g.combat.hurtPlayer(m.amount, { from, kinetic: !m.m, pvp: true, cutscene: g.cutscenes.role === 'target' && g.cutscenes.partner === m.by, melee: !!m.m, pierce: m.m === 2 });
         if (taken > 0 && m.knock > 0) {
           const away = g.player.position.clone().sub(from).setY(0).normalize();
           g.player.velocity.addScaledVector(away, m.knock);
@@ -402,7 +403,7 @@ export class Net {
     this.downed = true;
     g.combat.setHp(0);
     g.techniques.reset();
-    g.melee.reset();
+    g.fight.reset();
     g.avatar.die();
     g.input.clear();
     netUi.downed.value = { by: this.nameOf(by), at: performance.now() };

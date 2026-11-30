@@ -40,7 +40,10 @@ import type { AudioView } from '../audio/audio';
 import { CUES, isCue, type Cue } from '../audio/cues';
 import type { EyeId } from '../eyes/registry';
 import { eyeUi } from '../eyes/ui';
-import { meleeUi, type BlowLog } from '../combat/melee';
+import { meleeUi, type BlowLog } from '../combat/fight';
+import { FIGHT, comboScale, timing } from '../combat/rules';
+import { yardUi, type FrameCard } from '../combat/yard';
+import type { Enemy } from '../combat/enemies';
 
 export interface DebugApi {
   game: Game;
@@ -124,10 +127,12 @@ export interface DebugApi {
   aura(): AuraView;
   // Sets trained refinement for the Technique in hand (the drill raises it in play).
   refinement(v: number): void;
-  // Bare hands as the checks read them: the blow in flight, what the next
-  // press throws, the aura strike's cost and whether it can fire, and every
-  // blow thrown with what it hit. `bodies` reads each enemy's state and flinch chain.
-  melee(): MeleeView;
+  // Bare hands as the checks read them (src/combat/fight.ts): the combat
+  // frame, the blow in flight, what the next press throws, the aura
+  // strike's cost and whether it can fire, every blow thrown with what it
+  // hit, each body's state, hitstun and combo, the yard dummy and its card,
+  // and the rules' frames for every move.
+  fight(): FightView;
   // Refills the pool at once, so a check need not wait out a recovery.
   auraReady(): void;
   // The online room as the multiplayer check reads it: this player, the
@@ -179,16 +184,24 @@ export interface AuraView {
   hp: number; master: { hp: number; field: string; radius: number; density: number; pool: number; recovers: number; ended: string | null; locked: number; guardBroken: number; taken: number } | null;
 }
 
-export interface MeleeView {
-  blow: { name: string; t: number; landed: boolean } | null;
+export interface FightView {
+  tick: number;
+  blow: { name: string; frame: number; landed: boolean } | null;
   next: string;
   thrown: number;
   strike: { cost: number; ok: boolean; pool: number; state: string; left: number };
   log: BlowLog[];
   denied: number;
-  bodies: { key: string; state: string; hp: number; at: [number, number, number]; guardBroken: number }[];
+  bodies: BodyView[];
+  dummy: BodyView | null;
+  card: FrameCard | null;
+  moves: Record<string, { startup: number; active: number; recovery: number; total: number; hitstun: number; damage: number }>;
+  scaleAt: number[];
+  cap: number;
   remotes: { id: number; gesture: string | null; performing: boolean }[];
 }
+
+export interface BodyView { key: string; state: string; hp: number; at: [number, number, number]; guardBroken: number; hitstun: number; evade: number; combo: { hits: number; stun: number; damage: number } }
 
 export interface NetView {
   id: number | null;
@@ -344,13 +357,19 @@ export function installDebug(game: Game): void {
       return { loop: !!c.loop, net: !!c.net, recorded: c.layers.flatMap((l) => ('s' in l ? [[...l.s]] : [])), synths: c.layers.filter((l) => 'syn' in l).length };
     },
     auraReady() { if (!game.aura.field.open) game.aura.field.reset(); },
-    melee() {
-      const m = game.melee, f = game.aura.field;
+    fight() {
+      const m = game.fight, f = game.aura.field;
+      const body = (e: Enemy): BodyView => ({ key: e.key, state: e.state, hp: e.hp, at: [e.position.x, e.position.y, e.position.z], guardBroken: e.guardBroken, hitstun: e.hitstun, evade: e.evade, combo: { ...e.combo } });
       return {
-        blow: m.current, next: m.nextBlow, thrown: m.thrown,
+        tick: m.tick, blow: m.current, next: m.nextBlow, thrown: m.thrown,
         strike: { cost: m.strikeCost, ok: m.canStrike, pool: f.pool, state: f.state, left: f.left },
         log: m.log.map((l) => ({ ...l })), denied: meleeUi.denied.value,
-        bodies: game.encounters.enemies.map((e) => ({ key: e.key, state: e.state, hp: e.hp, at: [e.position.x, e.position.y, e.position.z] as [number, number, number], guardBroken: e.guardBroken })),
+        bodies: game.encounters.enemies.map(body),
+        dummy: game.yard.dummy ? body(game.yard.dummy) : null,
+        card: yardUi.card.value,
+        moves: Object.fromEntries(Object.values(FIGHT.moves).map((d) => [d.name, { ...timing(d), hitstun: d.hitstun, damage: d.damage }])),
+        scaleAt: Array.from({ length: 14 }, (_, i) => comboScale(i)),
+        cap: FIGHT.comboStunCap,
         remotes: game.net ? [...game.net.remotes.values()].map((r) => ({ id: r.id, gesture: r.gestureKey, performing: r.avatar.performing })) : [],
       };
     },

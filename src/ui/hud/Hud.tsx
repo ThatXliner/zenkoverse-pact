@@ -9,6 +9,7 @@ import { MASTERY_CONFIG } from '../../mastery/mastery';
 import { wagerUi, type WagerCall } from '../../techniques/wagers';
 import { declareUi } from '../../techniques/declarations';
 import { combatUi } from '../../combat/combat';
+import { yardUi, type FrameCard } from '../../combat/yard';
 import { clashUi } from '../../combat/clash';
 import { auraUi } from '../../combat/aura';
 import { cutsceneUi } from '../../cutscene/cutscene';
@@ -71,8 +72,29 @@ export function Hud({ game }: { game: Game }) {
         {combatUi.numbers.value.map((n) => n.word
           ? <span key={n.id} class={`sfx-word${n.big ? ' big' : ''}`} style={{ left: `${n.x}%`, top: `${n.y}%`, '--tilt': `${n.tilt}deg`, '--word-color': n.color }}>{n.text}</span>
           : <span key={n.id} class={`dmg-num${n.big ? ' big' : ''}`} style={{ left: `${n.x}%`, top: `${n.y}%`, color: n.color }}>{n.text}</span>)}
+        {!cut && yardUi.card.value && <FrameData card={yardUi.card.value} />}
         {!cut && declareUi.value.map((s) => <span key={s.id} class={`declare${s.small ? ' small' : ''}${s.wager ? ' wager' : ''}`} style={{ left: `${s.x}%`, top: `${s.y}%`, '--word-color': s.color } as never}>「{s.text}」</span>)}
       </div>
+    </div>
+  );
+}
+
+// The yard dummy's card, beside its head: the last blow thrown at it, frame by frame.
+function FrameData({ card }: { card: FrameCard }) {
+  const sign = (n: number) => (n > 0 ? `+${n}` : String(n));
+  return (
+    <div class="frame-card" style={{ left: `min(${card.x}%, calc(100% - 250px))`, top: `clamp(70px, ${card.y}%, calc(100% - 70px))` }}>
+      <span class="k"><b class="jp">稽古</b>Frame data</span>
+      {card.move === null ? <span class="t quiet">Hit the dummy</span> : <>
+        <span class="t">{card.move}</span>
+        <dl>
+          <div><dt>Startup</dt><dd>{card.startup}</dd></div>
+          <div><dt>Active</dt><dd>{card.active}</dd></div>
+          <div><dt>Recovery</dt><dd>{card.recovery}</dd></div>
+          <div class="adv"><dt>On hit</dt><dd>{card.burst ? 'burst' : card.onHit === null ? 'miss' : sign(card.onHit)}</dd></div>
+        </dl>
+        <span class="combo">{card.burst ? `Combo burst at ${card.cap} frames of stun` : card.hits > 0 ? `Combo ${card.hits} · ${Math.round(card.scale * 100)}% damage · stun ${card.stun} of ${card.cap}` : 'No combo'}</span>
+      </>}
     </div>
   );
 }

@@ -27,7 +27,7 @@ export const ACTIONS: readonly ActionDef[] = [
   { id: 'jump', label: 'Jump', group: 'move', defaults: ['Space'] },
   { id: 'dash', label: 'Dash', group: 'move', defaults: ['KeyC'] },
   ...KEY_SLOTS.map((s): ActionDef => ({ id: s, label: slotDef(s).name, group: 'ability', defaults: [slotDef(s).defaultKey!] })),
-  // Bare hands (src/combat/melee.ts): every Technique has them, Pact or none.
+  // Bare hands (src/combat/fight.ts): every Technique has them, Pact or none.
   { id: 'punch', label: 'Punch', group: 'combat', defaults: ['KeyR'] },
   { id: 'strike', label: 'Aura strike', group: 'combat', defaults: ['KeyX'] },
   { id: 'aura', label: 'Aura Expansion', group: 'combat', defaults: ['KeyF'] },

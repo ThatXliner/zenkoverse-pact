@@ -68,29 +68,29 @@ export const MOVES = {
     { t: 0.18, right: 'quietSpread', left: 'quietSpread', snap: true },
     { t: 0.6, right: 'rest', left: 'rest' },
   ] },
-  // The player's bare hands (src/combat/melee.ts). A jab off the lead (left)
-  // hand and a cross off the rear come straight from the guard, quick enough
-  // that the fist is out on the next frames; the third blow is a hook, drawn
-  // wide first so the body reads it coming. Each lands on `impactAt`.
-  punchJab: { duration: 0.32, impactAt: 0.08, keys: [
+  // The player's bare hands (src/combat/fight.ts), timed to their frames in
+  // src/combat/rules.ts. The jab off the lead (left) hand and the cross off
+  // the rear are out on the first frame, straight from the guard; the hook
+  // snaps round from the side, wider and longer to recover. Each lands on
+  // `impactAt`, its first active frame.
+  punchJab: { duration: 0.2, impactAt: 0.016, keys: [
     { t: 0, left: 'punch', right: 'guard', snap: true, camera: { fov: 2 } },
-    { t: 0.13, left: 'guard' },
+    { t: 0.08, left: 'guard' },
   ] },
-  punchCross: { duration: 0.36, impactAt: 0.1, keys: [
+  punchCross: { duration: 0.23, impactAt: 0.016, keys: [
     { t: 0, right: 'punch', left: 'guard', snap: true, camera: { fov: 3, roll: -0.01 } },
-    { t: 0.16, right: 'guard' },
+    { t: 0.1, right: 'guard' },
   ] },
-  punchHook: { duration: 0.62, impactAt: 0.22, keys: [
-    { t: 0, right: 'hookDraw', left: 'guard' },
-    { t: 0.15, right: 'hook', snap: true, camera: { fov: 6, pitch: 0.012, roll: 0.025 } },
-    { t: 0.4, right: 'guard' },
+  punchHook: { duration: 0.37, impactAt: 0.016, keys: [
+    { t: 0, right: 'hook', left: 'guard', snap: true, camera: { fov: 6, pitch: 0.012, roll: 0.025 } },
+    { t: 0.2, right: 'guard' },
   ] },
   // The aura strike: the fist sinks to the ribs and fills while the lead hand
-  // holds the line, then drives straight out as the lead hand pulls back.
-  auraStrike: { duration: 0.95, impactAt: 0.42, keys: [
+  // holds the line, then drives straight out on frame 24 as the lead hand pulls back.
+  auraStrike: { duration: 0.82, impactAt: 0.4, keys: [
     { t: 0, right: 'chamber', left: 'guard', slow: true },
     { t: 0.36, right: 'punchOver', left: 'chamber', snap: true, camera: { fov: 9, pitch: 0.02 } },
-    { t: 0.68, right: 'guard', left: 'guard' },
+    { t: 0.6, right: 'guard', left: 'guard' },
   ] },
 } satisfies Record<string, Gesture>;
 

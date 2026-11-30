@@ -1,0 +1,375 @@
+import * as THREE from 'three';
+import { signal } from '@preact/signals';
+import type { Game } from '../app/game';
+import type { Enemy } from './enemies';
+import { hasArea } from './field';
+import { damageProp } from '../techniques/kits/shared';
+import type { CueName } from '../audio/cues';
+import { FIGHT, advantage, comboScale, timing, type MoveDef, type MoveName, type Timing } from './rules';
+
+// Bare hands, on the rules in src/combat/rules.ts (issue #114). R is the
+// light: out on frame 1, and pressed again it chains jab, cross, hook. X is
+// the heavy, the aura strike, with a windup worth reacting to. A direction
+// held toward the aim as R is pressed lunges the jab in; held away, the jab
+// steps back out. Every blow hits a cone along the aim, whichever way the
+// body is walking.
+//
+// The fight steps at a fixed FIGHT.hz. Its own moves never lock the player
+// out: the feet keep walking through a blow, a dash or a Technique cast drops
+// it at any frame, and a press made during one waits for it. The only
+// lockout is hitstun, and only the one struck takes it: each hit stuns the
+// body for the blow's frames, a combo's hits each deal less, and once a combo
+// has dealt FIGHT.comboStunCap frames of stun the body bursts free.
+
+export const meleeUi = {
+  // When an aura strike was refused for want of aura (Date.now()).
+  denied: signal(0),
+};
+
+// Each blow's sound as it is thrown, and as it lands on a body (src/audio/cues.ts).
+const SOUND: Record<MoveName, { swing: CueName; hit: CueName }> = {
+  jab: { swing: 'melee.jab', hit: 'melee.jab.hit' },
+  lungeJab: { swing: 'melee.jab', hit: 'melee.jab.hit' },
+  backJab: { swing: 'melee.jab', hit: 'melee.jab.hit' },
+  cross: { swing: 'melee.cross', hit: 'melee.cross.hit' },
+  hook: { swing: 'melee.hook', hit: 'melee.hook.hit' },
+  strike: { swing: 'melee.gather', hit: 'melee.strike' },
+};
+
+interface Blow { def: MoveDef; tm: Timing; frame: number; dir: THREE.Vector3; hit: Set<Enemy>; landed: boolean; drew: boolean; sparkT: number }
+// One line per body a blow hit, or one with no target when it hit nothing.
+// `frame` is the blow's frame it connected on, `scale` the combo's share,
+// `stun` the hitstun it dealt, `adv` the frames the attacker is ahead after it.
+export interface BlowLog { blow: MoveName; target: string | null; amount: number; aura: number; t: number; tick: number; frame: number; scale: number; stun: number; hits: number; burst: boolean; adv: number | null }
+// A press waiting for the hands, and the move it chose when made.
+interface Press { kind: 'light' | 'heavy'; held: 'toward' | 'away' | null; left: number }
+
+const INK = 0x17110c;
+const UP = new THREE.Vector3(0, 1, 0);
+export const STEP = 1 / FIGHT.hz;
+
+export class Fight {
+  private blow: Blow | null = null;
+  // The chain's next blow, and how many frames the chain stays open.
+  private step = 0;
+  private chainLeft = 0;
+  private queued: Press | null = null;
+  private wasDashing = false;
+  private acc = 0;
+  // Combat frames since the game began.
+  tick = 0;
+  // Where the body faces while a blow is out: the aim it was thrown along.
+  facing: number | null = null;
+  // Every blow thrown and what it hit, for the checks and the dummy's card.
+  readonly log: BlowLog[] = [];
+  thrown = 0;
+
+  constructor(private game: Game) {}
+
+  get busy(): boolean { return this.blow !== null; }
+  get current(): { name: MoveName; frame: number; landed: boolean } | null { return this.blow && { name: this.blow.def.name, frame: this.blow.frame, landed: this.blow.landed }; }
+  get nextBlow(): MoveName { return FIGHT.chain[this.chainLeft > 0 || this.blow ? this.step : 0]!; }
+
+  // What the aura strike would cost now, as a share of what the meter shows, and whether there is that much.
+  get strikeCost(): number { return this.game.aura.field.open ? FIGHT.aura.open : FIGHT.aura.cost; }
+  get canStrike(): boolean { return this.game.aura.field.canDraw(this.strikeCost); }
+
+  reset(): void {
+    this.cancel();
+    this.step = 0;
+    this.chainLeft = 0;
+    this.queued = null;
+  }
+
+  // Drops the blow in flight. The aura of a strike not yet landed is not spent.
+  cancel(): void {
+    const b = this.blow;
+    if (!b) return;
+    this.blow = null;
+    this.facing = null;
+    this.step = 0;
+    this.chainLeft = 0;
+    if (this.game.techniques.casting) return;
+    this.game.hands.stop();
+    this.game.avatar.release(b.def.gesture);
+  }
+
+  // A blow taken before this player's own comes out knocks it aside.
+  struck(): void { if (this.blow && !this.blow.landed) this.cancel(); }
+
+  // Whether the hands are free for a blow.
+  private free(): boolean {
+    const g = this.game;
+    return !g.cutscenes.active && !g.techniques.casting && !g.techniques.signing && !g.aura.pushing && !g.aura.clash.active && !g.net?.downed;
+  }
+
+  // Per rendered frame: presses are read here, and the fight steps as many
+  // fixed frames as the clock has run (none through a hit-stop).
+  update(dt: number): void {
+    const g = this.game, inp = g.input;
+    // A Technique cast takes the hands; so does a dash.
+    if (this.blow && g.techniques.casting) this.cancel();
+    const dashing = g.player.dashTimer > 0;
+    if (dashing && !this.wasDashing) this.cancel();
+    this.wasDashing = dashing;
+    if (inp.enabled && !g.cutscenes.active) {
+      if (inp.hit('punch')) this.queued = { kind: 'light', held: this.held(), left: FIGHT.bufferFrames };
+      if (inp.hit('strike')) {
+        if (this.canStrike) this.queued = { kind: 'heavy', held: this.held(), left: FIGHT.bufferFrames };
+        else this.deny();
+      }
+    }
+    this.acc = Math.min(this.acc + dt, STEP * 4);
+    while (this.acc >= STEP - 1e-6) { this.acc -= STEP; this.frame(); }
+    if (this.blow) this.flare();
+  }
+
+  // One fixed frame: every body's hitstun counts down, a waiting press
+  // tries to start, and the blow in flight runs its frame.
+  private frame(): void {
+    this.tick++;
+    for (const e of this.game.targets()) e.fightFrame();
+    if (!this.blow && this.chainLeft > 0) this.chainLeft--;
+    if (this.queued) {
+      if (this.tryStart(this.queued)) this.queued = null;
+      else if (--this.queued.left <= 0) this.queued = null;
+    }
+    if (this.blow) this.advance(this.blow);
+  }
+
+  // The direction held as a button is pressed, against the aim.
+  private held(): Press['held'] {
+    const wish = this.game.player.wish;
+    if (wish.lengthSq() < 0.01) return null;
+    const c = wish.clone().setY(0).normalize().dot(this.aimDir());
+    return c >= FIGHT.variantCos ? 'toward' : c <= -FIGHT.variantCos ? 'away' : null;
+  }
+
+  // Not enough aura: the fist stays empty, the meter shudders, and a dull note.
+  private deny(): void {
+    this.game.audio.play('aura.denied');
+    meleeUi.denied.value = Date.now();
+  }
+
+  private tryStart(p: Press): boolean {
+    if (!this.free() || this.blow) return false;
+    if (p.kind === 'heavy') {
+      if (!this.canStrike) { this.deny(); return true; }
+      this.begin(FIGHT.moves.strike);
+      this.step = 0;
+      return true;
+    }
+    const i = this.chainLeft > 0 ? this.step : 0;
+    // A variant takes the chain's first place: the press after it is the cross.
+    const variant = p.held ? FIGHT.variants[p.held] : null;
+    this.begin(FIGHT.moves[variant ?? FIGHT.chain[i]!]);
+    this.step = variant ? 1 : (i + 1) % FIGHT.chain.length;
+    return true;
+  }
+
+  private begin(def: MoveDef): void {
+    const g = this.game;
+    const dir = this.aimDir(), tm = timing(def);
+    this.facing = Math.atan2(-dir.x, -dir.z);
+    this.blow = { def, tm, frame: 0, dir, hit: new Set(), landed: false, drew: false, sparkT: 0 };
+    this.chainLeft = 0;
+    this.thrown++;
+    // The feet carry the blow: in through its active frames, or back out through its recovery.
+    if (def.stepIn === 'active') g.player.lunge(dir.clone().multiplyScalar(def.step), (tm.startup - 1 + tm.active) * STEP);
+    g.hands.play(def.gesture, 1, () => undefined, (k) => g.cam.kick(k), false);
+    g.avatar.perform(def.gesture, 1);
+    g.net?.blow(def.wire, dir);
+    g.audio.play(SOUND[def.name].swing, { pitch: 0.97 + Math.random() * 0.06 });
+    if (def.weight === 'aura') {
+      // The fist lights: a star on it and the aura's light round it, until the blow.
+      const at = tm.startup * STEP;
+      g.vfx.glint(this.fist(def.hand), 0.45, at + 0.05, () => this.fist(def.hand));
+      g.vfx.flash(this.fist(def.hand), g.aura.colorOf(null), 1.6, at, 3.5);
+      for (const e of g.encounters.enemies) if (e.position.distanceTo(g.player.position) < 4.5) e.threatened();
+    }
+  }
+
+  private advance(b: Blow): void {
+    const g = this.game, tm = b.tm;
+    b.frame++;
+    const f = b.frame;
+    if (b.def.stepIn === 'recovery' && f === tm.startup + tm.active + 1) g.player.lunge(b.dir.clone().multiplyScalar(b.def.step), tm.recovery * STEP);
+    if (f >= tm.startup && f < tm.startup + tm.active) {
+      if (!b.landed) this.open(b);
+      this.strikeFrame(b, f);
+      if (this.blow !== b) return;
+    }
+    if (f === tm.startup + tm.active - 1 && b.hit.size === 0) this.whiff(b);
+    if (f >= tm.total) this.end(b);
+  }
+
+  private end(b: Blow): void {
+    this.blow = null;
+    this.facing = null;
+    if (b.def.kind === 'light') this.chainLeft = FIGHT.chainFrames;
+  }
+
+  // The first active frame: the strike takes its aura (if the aura went
+  // elsewhere in the meantime it lands as a plain heavy blow), the fist's
+  // ink smear is drawn, and loose props in front of it are knocked away.
+  private open(b: Blow): void {
+    const g = this.game, def = b.def, me = g.player.position;
+    b.landed = true;
+    b.drew = def.weight === 'aura' && g.aura.field.canDraw(this.strikeCost);
+    if (b.drew) g.aura.field.draw(this.strikeCost);
+    const shoulder = me.clone().add(new THREE.Vector3(0, 1.4, 0)).addScaledVector(new THREE.Vector3(-b.dir.z, 0, b.dir.x), def.hand === 'r' ? 0.2 : -0.2);
+    const far = shoulder.clone().addScaledVector(b.dir, def.reach + FIGHT.body + 0.3).setY(shoulder.y - 0.1);
+    const side = new THREE.Vector3(-b.dir.z, 0, b.dir.x);
+    g.vfx.trail(def.name === 'hook' ? [shoulder.clone().addScaledVector(side, 0.4), shoulder.clone().lerp(far, 0.6).addScaledVector(side, 0.15), far] : [shoulder, shoulder.clone().lerp(far, 0.5), far], b.drew ? g.aura.colorOf(null) : INK, def.weight === 'light' ? 0.22 : 0.34, 0.14);
+    this.shoveProps(b);
+  }
+
+  // Each active frame: every body in the cone not yet hit by this blow takes it.
+  private strikeFrame(b: Blow, f: number): void {
+    const g = this.game;
+    for (const e of g.targets()) {
+      if (b.hit.has(e) || !this.inCone(e, b.def, b.dir) || g.aura.clash.involves(e)) continue;
+      b.hit.add(e);
+      this.connect(b, e, f);
+      if (this.blow !== b) return;
+    }
+  }
+
+  private connect(b: Blow, e: Enemy, f: number): void {
+    const g = this.game, def = b.def, me = g.player.position;
+    const layer = b.drew && g.aura.field.open && !hasArea(g.aura.field.radius) ? g.aura.field.density : 0;
+    const color = g.aura.colorOf(null);
+    const scale = comboScale(e.combo.hits);
+    const burst = e.combo.stun >= FIGHT.comboStunCap;
+    // A light blow does not stop a committed wind-up; a boss runs on its posture.
+    const stun = burst || e.isBoss || (def.kind === 'light' && e.committedWindup) ? 0 : def.hitstun;
+    const amount = def.damage * scale * (e.isBoss ? FIGHT.bossShare : 1) * (1 + FIGHT.aura.layer * layer);
+    const fist = this.fist(def.hand);
+    const contact = e.center().lerp(fist, 0.35);
+    const hits = e.combo.hits;
+    const dealt = g.combat.hitEnemy(e, amount, {
+      from: me, knock: burst ? 0 : def.knock, lift: def.lift, kind: 'kinetic', melee: def.weight, stop: def.hitstop * STEP, hitstun: stun,
+      heavy: b.drew, pierce: b.drew, poise: b.drew ? FIGHT.aura.poise : 0, word: b.drew ? 'DON' : undefined, color: b.drew ? color : undefined,
+      sound: b.drew ? undefined : SOUND[def.name].hit,
+    });
+    if (burst) this.burstFree(e); else e.comboHit(dealt, stun);
+    if (b.drew && e.alive && e.def.ai !== 'rival') e.guardBroken = Math.max(e.guardBroken, FIGHT.aura.guard);
+    g.vfx.burst(contact, def.weight === 'light' ? 4 : 8, 'spark', def.weight === 'light' ? 2.5 : 4, b.drew ? color : 0xfff0d0, b.dir);
+    // The blow's star where it lands, as a panel inks a contact.
+    if (!b.drew) g.vfx.ring(contact, 0xffffff, 0.05, def.weight === 'light' ? 0.45 : 0.8, def.weight === 'light' ? 0.1 : 0.16, b.dir, 1);
+    if (def.weight === 'heavy') g.cam.shake(0.16);
+    if (b.drew) this.auraBurst(b, e, fist, color);
+    this.record(b, e, dealt, f, scale, stun, hits, burst);
+  }
+
+  // The combo's stun is spent: the body throws the blows off and is out.
+  private burstFree(e: Enemy): void {
+    const g = this.game;
+    const away = e.position.clone().sub(g.player.position).setY(0);
+    if (away.lengthSq() < 1e-4) away.copy(this.aimDir());
+    e.burst(away.normalize().multiplyScalar(FIGHT.burstKnock));
+    const at = e.center();
+    g.vfx.ring(at, 0xf3eee4, 0.3, 2.2, 0.35, UP, 0.9);
+    g.vfx.ring(at, INK, 0.2, 1.6, 0.25, UP, 0.8);
+    g.cam.shake(0.12);
+  }
+
+  private whiff(b: Blow): void {
+    const g = this.game;
+    if (b.drew) this.auraBurst(b, null, this.fist(b.def.hand), g.aura.colorOf(null));
+    else g.audio.play('melee.whiff', { pitch: b.def.weight === 'heavy' ? 0.85 : 1 });
+    this.record(b, null, 0, b.frame, 1, 0, 0, false);
+  }
+
+  private record(b: Blow, e: Enemy | null, amount: number, frame: number, scale: number, stun: number, hits: number, burst: boolean): void {
+    const g = this.game;
+    const line: BlowLog = {
+      blow: b.def.name, target: e?.key ?? null, amount, aura: b.drew ? this.strikeCost : 0, t: g.clock.time, tick: this.tick,
+      frame, scale, stun, hits, burst, adv: e && !burst ? advantage(b.def, frame, stun) : null,
+    };
+    this.log.push(line);
+    if (this.log.length > 64) this.log.shift();
+    g.yard.observe(line, e, b.tm);
+  }
+
+  // Each frame of a blow, for the eye: an aura strike's fist fills with the
+  // colour in first person, and sparks of it leave the fist for everyone else.
+  private flare(): void {
+    const b = this.blow!, g = this.game;
+    if (b.def.weight !== 'aura') return;
+    const color = g.aura.colorOf(null);
+    if (b.landed) { if (b.frame < b.tm.startup + 7) g.hands.flare(color, 1); return; }
+    const u = Math.min(1, b.frame / b.tm.startup);
+    g.hands.flare(color, 0.3 + 0.7 * u);
+    if ((b.sparkT -= g.clock.dt) <= 0) {
+      b.sparkT = 0.12;
+      const at = this.fist('r');
+      g.vfx.ring(at, color, 0.28 - 0.12 * u, 0.06, 0.12, b.dir, 0.8);
+      g.vfx.burst(at, 1, 'spark', 0.3, color);
+    }
+  }
+
+  // The aura leaves the fist: a ring standing across the blow's line where it
+  // lands, one on the ground under it, an inked frame, and the sound.
+  private auraBurst(b: Blow, target: Enemy | null, fist: THREE.Vector3, color: number): void {
+    const g = this.game;
+    const at = target ? target.center().lerp(fist, 0.3) : fist.clone().addScaledVector(b.dir, 0.6);
+    g.vfx.ring(at, color, 0.15, target ? 1.9 : 1.2, 0.32, b.dir, 1);
+    g.vfx.ring(at, 0xffffff, 0.1, target ? 1.1 : 0.7, 0.2, b.dir, 0.9);
+    const feet = (target ? target.position : g.player.position.clone().addScaledVector(b.dir, 1.4)).clone().setY((target ?? g.player).position.y + 0.07);
+    g.vfx.ring(feet, color, 0.3, target ? 2.8 : 1.6, 0.5, UP, 0.7);
+    g.vfx.burst(at, 10, 'spark', 5, color, b.dir);
+    g.vfx.flash(at, color, 2.5, 0.2, 6);
+    g.audio.play('melee.strike', { at });
+    if (!target) g.renderer.impactFrame(1, new THREE.Color(color), at);
+    g.cam.shake(target ? 0.3 : 0.15);
+    g.cam.kick({ fov: target ? 7 : 4, pitch: 0.015 });
+  }
+
+  // Loose props in the cone are knocked away; an aura strike breaks what can break.
+  private shoveProps(b: Blow): void {
+    const g = this.game, me = g.player.position, def = b.def;
+    for (const p of g.props.instances) {
+      const to = p.mesh.position.clone().sub(me).setY(0);
+      const d = to.length();
+      if (d > def.reach + 0.8 || d < 0.01 || to.normalize().dot(b.dir) < Math.cos(def.arc) || Math.abs(p.mesh.position.y - me.y - 1) > 1.3) continue;
+      g.props.push(p, b.dir.clone().setY(0.3).multiplyScalar(p.def.mass * (b.drew ? 5 : def.weight === 'heavy' ? 2.5 : 1.2)));
+      if (b.drew || def.weight === 'heavy') damageProp(g, p, b.drew ? 40 : 10, me);
+    }
+  }
+
+  // Whether a body stands in the blow's cone: within its reach of the body's
+  // edge, and within its arc of the aim (widened by the body's own width).
+  // A body bursting free is out of reach of bare hands.
+  private inCone(e: Enemy, def: MoveDef, dir: THREE.Vector3): boolean {
+    const me = this.game.player.position;
+    if (!e.alive || e.disposed || e.evade > 0 || Math.abs(e.position.y - me.y) > 1.6) return false;
+    const dx = e.position.x - me.x, dz = e.position.z - me.z, d = Math.hypot(dx, dz);
+    if (d - FIGHT.body > def.reach) return false;
+    if (d < 0.05) return true;
+    return Math.acos(THREE.MathUtils.clamp((dx * dir.x + dz * dir.z) / d, -1, 1)) <= def.arc + Math.atan(FIGHT.body / d);
+  }
+
+  // Flat, along the aim: under the cursor top-down, else where the camera faces.
+  aimDir(): THREE.Vector3 {
+    const g = this.game, me = g.player.position;
+    if (g.cam.isTop && g.cam.floorPoint) {
+      const v = g.cam.floorPoint.clone().sub(me).setY(0);
+      if (v.lengthSq() > 0.04) return v.normalize();
+    }
+    const d = g.cam.aimDirection().setY(0);
+    return d.lengthSq() > 1e-4 ? d.normalize() : new THREE.Vector3(-Math.sin(g.cam.yaw), 0, -Math.cos(g.cam.yaw));
+  }
+
+  // Where a fist is in the world: on the body's hand, or in first person,
+  // where the hand is drawn in front of the eye.
+  private fist(hand: 'l' | 'r'): THREE.Vector3 {
+    const g = this.game;
+    if (g.cam.isFirst) {
+      const aim = g.cam.aimDirection();
+      const right = new THREE.Vector3().crossVectors(aim, UP).normalize();
+      return g.player.eye().addScaledVector(aim, 0.75).addScaledVector(right, hand === 'r' ? 0.12 : -0.12).add(new THREE.Vector3(0, -0.22, 0));
+    }
+    return g.avatar.boneWorld(`hand_${hand}`, new THREE.Vector3());
+  }
+}

@@ -56,7 +56,7 @@ export class PlayerController {
   dashTimer = 0;
   private dashDir = new THREE.Vector3();
   private push = new THREE.Vector3();
-  // A step driven into a blow (src/combat/melee.ts): this velocity on top of
+  // A step driven into a blow (src/combat/fight.ts): this velocity on top of
   // the walk for `left` seconds, so the body arrives as the fist does.
   private drive = { v: new THREE.Vector3(), left: 0 };
   private coyote = 0;

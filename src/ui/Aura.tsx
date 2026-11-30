@@ -5,7 +5,8 @@ import { auraUi, fieldWords } from '../combat/aura';
 import { clashUi, PICK_WORDS, TELL_WORDS, type ClashView } from '../combat/clash';
 import { PICKS, type Pick } from '../net/clash';
 import { drillUi } from '../drills/drills';
-import { MELEE, meleeUi } from '../combat/melee';
+import { meleeUi } from '../combat/fight';
+import { FIGHT } from '../combat/rules';
 import './aura.css';
 
 const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
@@ -24,7 +25,7 @@ export function AuraMeter() {
   const fill = f.state === 'open' ? f.left / Math.max(0.1, f.holds) : f.pool;
   const capped = tr.trained > tr.potential + 0.004;
   // The aura strike's share, ticked on the bar: what the fill must reach for X to fire.
-  const cost = f.state === 'open' ? MELEE.aura.open : MELEE.aura.cost;
+  const cost = f.state === 'open' ? FIGHT.aura.open : FIGHT.aura.cost;
   const short = fill + 1e-6 < cost;
   const denied = useMoved(String(meleeUi.denied.value), 450);
   return (

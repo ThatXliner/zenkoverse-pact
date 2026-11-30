@@ -313,7 +313,7 @@ console.log("Electro's held line");
 
 console.log('bare hands: each blow sounds as itself');
 {
-  // Frame by frame, as tools/check-melee.mjs throws them: a body in reach, then none.
+  // Frame by frame, as tools/check-fight.mjs throws them: a body in reach, then none.
   const tap = async () => { await page.keyboard.press('KeyR'); await api((g) => g.step(16, 1 / 60)); };
   await api((g) => { g.loop(false); g.game.encounters.reset(); g.camera('third'); g.teleport([0, 0, 7]); g.look(0, -0.12); g.step(20, 1 / 60); });
   await api((g) => { const G = g.game, V = G.player.position.constructor; const e = G.encounters.spawn('thug', new V(0, 0, 5.4)); e.field = null; e.castCd = 1e9; e.attackCd = 1e9; g.step(5, 1 / 60); });

@@ -1,5 +1,5 @@
 import type { Game } from '../app/game';
-import type { BlowLog } from '../combat/melee';
+import type { BlowLog } from '../combat/fight';
 import { keyLabel } from '../app/keymap';
 import type { Run, Step } from './steps';
 
@@ -9,10 +9,10 @@ import type { Run, Step } from './steps';
 // steps replace this list and nothing else changes.
 
 const landed = (r: Run, blow: BlowLog['blow'], aura = false) =>
-  r.game.melee.log.some((l) => l.t >= r.since && l.blow === blow && l.target !== null && (!aura || l.aura > 0));
+  r.game.fight.log.some((l) => l.t >= r.since && l.blow === blow && l.target !== null && (!aura || l.aura > 0));
 
 // The aura strike draws on the pool: a student who spent it all just before gets it back.
-const auraFor = (g: Game) => { if (!g.melee.canStrike && !g.aura.field.open) g.aura.field.reset(); };
+const auraFor = (g: Game) => { if (!g.fight.canStrike && !g.aura.field.open) g.aura.field.reset(); };
 
 export const BARE_HANDS: Step[] = [
   {
@@ -24,7 +24,7 @@ export const BARE_HANDS: Step[] = [
     id: 'hands.strike', title: 'Aura strike', jp: '気拳', dummy: true,
     line: () => `${keyLabel('strike')} puts your aura into one fist: slower, and it breaks a guard. Land it on the dummy.`,
     enter: (r) => auraFor(r.game),
-    tick: (r) => { if (!r.game.melee.current) auraFor(r.game); },
+    tick: (r) => { if (!r.game.fight.current) auraFor(r.game); },
     done: (r) => landed(r, 'strike', true),
   },
 ];

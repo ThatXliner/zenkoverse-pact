@@ -29,9 +29,9 @@ export class EmptySight implements Sight {
     this.arrival = new GroundMark(game.renderer.scene, COLOR);
   }
 
-  // Wide open: after its own blow, while it is thrown, or held fast.
+  // Wide open: after its own blow, while it is thrown or in hitstun, or held fast.
   private wideOpen(e: Enemy): boolean {
-    return e.state === 'recover' || e.state === 'knocked' || e.frozen > 0 || e.locked > 0;
+    return e.state === 'recover' || e.state === 'knocked' || e.state === 'hitstun' || e.frozen > 0 || e.locked > 0;
   }
 
   // Whether a blow from `from` comes through this body's guard.

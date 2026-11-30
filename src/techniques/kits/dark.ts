@@ -209,6 +209,7 @@ function seal(ctx: AbilityContext): number {
     if (speed > 3) g.vfx.trail([at.clone().addScaledVector(vel.clone().normalize(), -1.4), at], COLOR, Math.max(p.half.x, p.half.y) * 1.2, 0.3);
     g.audio.play('dark.seal', { at });
     g.drills.notify(p, 'caught');
+    g.tutorial.notify(speed > 3 ? 'sealed-moving' : 'sealed');
     g.mastery.gainPassive('dark', 'precision', 0.003);
     return 0;
   }
@@ -394,6 +395,7 @@ function summon(ctx: AbilityContext): number {
   const k = store.splice(i, 1)[0]!;
   gate = lockFor(g, massOf(k));
   letOut(g, k, at, ctx.potency);
+  g.tutorial.notify('summoned');
   g.mastery.gainPassive('dark', 'control', 0.003);
   return 0;
 }
@@ -480,6 +482,7 @@ function tickFlying(g: Game, dt: number): void {
       g.combat.hitEnemy(e, dmg, { from: c.clone().sub(heading), knock: Math.min(10, speed * 0.6), lift: 1.8, kind: hot ? 'heat' : 'kinetic', heavy: dmg >= 30 });
       striking = false;
       g.techniques.charge = Math.min(1, g.techniques.charge + 0.08);
+      g.tutorial.notify('kept-struck');
       g.audio.play('dark.strike', { at });
       damageProp(g, f.prop, speed * 2, at);
     }

@@ -44,6 +44,7 @@ export class CarriedTool {
     g.net?.cast(tool.gesture, tool.name, 'long', 1);
     this.pending = { t: 0, at: gesture.impactAt };
     this.cd = tool.cooldown;
+    g.tutorial.notify('tool');
     return true;
   }
 }

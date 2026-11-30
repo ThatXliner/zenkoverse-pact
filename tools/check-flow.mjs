@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // Drives the built game the way a player does, with real clicks and keys:
 // title, Technique select, the Workshop, inscribing, the dummy room, the
-// tutorial's Pact step and its trade panel, hold-to-inscribe by keyboard, the
-// whole tutorial from its first step to its last in the default top-down
-// view (the clash step passes the field-reading drill by reading its cues),
-// and skipping a step. Times the 30-second test from
+// tutorial's Pact step and its trade panel, the Wager and Maximum Output
+// steps after it, hold-to-inscribe by keyboard, and skipping a step. Every
+// Technique's tutorial from first step to last is tools/check-tutorials.mjs.
+// Times the 30-second test from
 // issue #29 ("Absorption, only from the front, while held") and fails on any
 // page error.
 // Usage: node tools/check-flow.mjs [url] [--url http://localhost:4173/] [--out captures/flow] [--port 4173]
@@ -318,105 +318,9 @@ check((await page.evaluate(() => window.game.game.tutorial.stepId)) === 'wager',
 check((await page.evaluate(() => window.game.game.encounters.enemies.length)) > 0, 'the dummies stand ready for the Wager step');
 await shot('10-tutorial-after-pact');
 
-console.log('hold to inscribe works from the keyboard');
-await page.keyboard.press('Tab');
-await page.locator('.ws-sheet').waitFor();
-await page.locator('.ws-book .bk', { hasText: 'New Pact' }).first().click();
-await page.getByRole('button', { name: 'Inscribe', exact: true }).click();
-await page.locator('.confirm .hold').waitFor();
-check(await page.waitForFunction(() => document.activeElement?.classList.contains('hold'), null, { timeout: 2000 }).then(() => true, () => false), 'the confirm opens on the hold button');
-await page.keyboard.down('Enter');
-await page.waitForTimeout(400);
-await page.keyboard.up('Enter');
-check(!(await book()).inscribed.some((p) => p.name === 'New Pact'), 'letting go early does not inscribe');
-await page.keyboard.down('Enter');
-await page.waitForTimeout(1500);
-await page.keyboard.up('Enter');
-check((await book()).inscribed.some((p) => p.name === 'New Pact'), 'holding Enter inscribes');
-await page.keyboard.press('Escape');
-
-console.log('the whole tutorial, start to finish, in the top-down view');
-await page.evaluate(() => localStorage.clear());
-await ready();
-await page.getByRole('button', { name: 'Begin', exact: true }).click();
-await page.locator('.card', { hasText: 'Recoil' }).click();
-await page.getByRole('button', { name: 'Begin at the Academy' }).click();
-check((await waitState('tutorial')) === 'tutorial', 'the tutorial starts');
 const stepId = () => page.evaluate(() => window.game.game.tutorial.stepId);
-// A step turns over 0.6 s after its objective is met, while the cast that met it may still be in flight; the pause before the next input is a player reading the card.
+// A step turns over 0.6 s after its objective is met; the pause before the next input is a player reading the card.
 const untilStep = async (id, ms = 9000) => { const ok = await page.waitForFunction((s) => window.game.game.tutorial.stepId === s, id, { timeout: ms }).then(() => true, () => false); check(ok, `the tutorial reaches "${id}" (at "${await stepId()}")`); await page.waitForTimeout(700); return ok; };
-// Walks with the movement keys toward a point in the top-down view, where W is north and D is east.
-const walkTo = async (x, z, near = 0.7) => {
-  const held = new Set();
-  const want = async (key, on) => {
-    if (on && !held.has(key)) { held.add(key); await page.keyboard.down(key); }
-    if (!on && held.has(key)) { held.delete(key); await page.keyboard.up(key); }
-  };
-  for (let i = 0; i < 160; i++) {
-    const [px, , pz] = await page.evaluate(() => window.game.game.player.position.toArray());
-    const dx = x - px, dz = z - pz;
-    if (Math.hypot(dx, dz) < near) break;
-    await want('KeyD', dx > 0.3); await want('KeyA', dx < -0.3); await want('KeyS', dz > 0.3); await want('KeyW', dz < -0.3);
-    await page.waitForTimeout(50);
-  }
-  for (const k of [...held]) await page.keyboard.up(k);
-};
-check((await page.evaluate(() => window.game.game.cam.mode)) === 'top', 'a fresh player starts in the top-down view');
-check((await stepId()) === 'move', 'step 1 is Move');
-await shot('11-tutorial-move');
-await page.waitForTimeout(800);
-const spot = await page.evaluate(() => window.game.game.nav.target.value?.position.toArray());
-check(!!spot, 'the Move step marks a spot on the compass');
-await walkTo(spot[0], spot[2]);
-await untilStep('camera');
-// Camera: V cycles the view; cycle all the way back to the top-down view.
-await page.keyboard.press('KeyV');
-await untilStep('primary');
-check((await page.evaluate(() => window.game.game.cam.mode)) === 'third', 'V moves to the over-the-shoulder view');
-await page.keyboard.press('KeyV'); await page.waitForTimeout(200); await page.keyboard.press('KeyV'); await page.waitForTimeout(200);
-check((await page.evaluate(() => window.game.game.cam.mode)) === 'top', 'two more presses come back to the top-down view');
-await page.mouse.move(640, 300);
-await clickCanvas('left');
-await untilStep('reserve');
-// Reserve: aim just ahead and hold Absorption while the crate drops into it.
-await page.mouse.move(640, 250);
-await page.waitForTimeout(300);
-await page.mouse.down({ button: 'right' });
-await page.waitForFunction(() => window.game.game.tutorial.stepId !== 'reserve', null, { timeout: 9000 }).catch(() => undefined);
-await page.mouse.up({ button: 'right' });
-await untilStep('sign');
-await shot('12-tutorial-sign');
-// The hand sign: Alt, wait for the prime, then strike.
-await page.keyboard.press('AltLeft');
-await page.waitForFunction(() => window.game.sign().kind === 'primed', null, { timeout: 4000 }).catch(() => undefined);
-await clickCanvas('left');
-await untilStep('aura');
-await page.keyboard.press('KeyF');
-await untilStep('clash');
-await shot('13-tutorial-clash');
-// The clash step is the field-reading drill, passed by reading the cue and answering it.
-const stand = await page.evaluate(() => window.game.game.nav.target.value?.position.toArray());
-await walkTo(stand[0], stand[2], 0.8);
-await page.keyboard.press('KeyE');
-check((await waitState('drill')) === 'drill', 'E at the stone opens the drill');
-await page.waitForTimeout(400);
-await page.keyboard.press('KeyE');
-const ANSWER = { 'It swells toward you!': 'KeyA', 'It draws tight!': 'KeyW', 'Its far side flickers!': 'KeyS' };
-let last = '';
-for (let i = 0; i < 600 && (await state()) === 'drill'; i++) {
-  const cue = await page.evaluate(() => document.querySelector('.drill-hud .cue')?.textContent ?? '');
-  if (ANSWER[cue] && cue !== last) await page.keyboard.press(ANSWER[cue]);
-  last = cue;
-  await page.waitForTimeout(40);
-}
-await untilStep('pact', 6000);
-await page.keyboard.press('Tab');
-await page.locator('.ws-sheet').waitFor();
-await page.locator('.ws-book .bk.new').click();
-await page.locator('.opt', { hasText: 'Trigger' }).click();
-await page.locator('.opt', { hasText: 'only with feet on the ground' }).click();
-await page.getByRole('button', { name: 'Try it on the dummies' }).click();
-await untilStep('wager');
 // The Wager step: 1 fires Shockline, whose Pact bets that it lands. Aim at the nearest dummy, cast, and read the call.
 check(/1 fires Shockline, whose Pact bets that it lands/.test(await page.locator('.objective .b').textContent()), `the Wager card names the Pact that holds it: ${await page.locator('.objective .b').textContent()}`);
 check(await page.locator('.x[data-slot="art1"] .bet').count() === 1, 'the key of a Pact with a Wager wears 賭');
@@ -453,16 +357,38 @@ await shot('15-tutorial-done');
 await page.waitForFunction(() => window.game.state() === 'explore', null, { timeout: 14000 }).catch(() => undefined);
 check((await state()) === 'explore', 'the tutorial hands over to free play');
 
+
+console.log('hold to inscribe works from the keyboard');
+await page.keyboard.press('Tab');
+await page.locator('.ws-sheet').waitFor();
+await page.locator('.ws-book .bk', { hasText: 'New Pact' }).first().click();
+await page.getByRole('button', { name: 'Inscribe', exact: true }).click();
+await page.locator('.confirm .hold').waitFor();
+check(await page.waitForFunction(() => document.activeElement?.classList.contains('hold'), null, { timeout: 2000 }).then(() => true, () => false), 'the confirm opens on the hold button');
+await page.keyboard.down('Enter');
+await page.waitForTimeout(400);
+await page.keyboard.up('Enter');
+check(!(await book()).inscribed.some((p) => p.name === 'New Pact'), 'letting go early does not inscribe');
+await page.keyboard.down('Enter');
+await page.waitForTimeout(1500);
+await page.keyboard.up('Enter');
+check((await book()).inscribed.some((p) => p.name === 'New Pact'), 'holding Enter inscribes');
+await page.keyboard.press('Escape');
+
 console.log('every step can be skipped');
-await page.evaluate(() => window.game.game.startRun());
+await page.evaluate(() => localStorage.clear());
+await ready();
+await page.getByRole('button', { name: 'Begin', exact: true }).click();
+await page.locator('.card', { hasText: 'Recoil' }).click();
+await page.getByRole('button', { name: 'Begin at the Academy' }).click();
 await waitState('tutorial');
 await page.waitForTimeout(300);
-for (const id of ['move', 'camera', 'primary']) {
+for (const id of ['move', 'camera', 'recoil.absorb']) {
   check((await stepId()) === id, `at "${id}"`);
   await page.keyboard.press('Backspace');
   await page.waitForTimeout(250);
 }
-check((await stepId()) === 'reserve', `Backspace skips one step at a time (at "${await stepId()}")`);
+check((await stepId()) === 'recoil.release', `Backspace skips one step at a time (at "${await stepId()}")`);
 await page.locator('.objective .skip-step').click();
 await page.waitForTimeout(250);
 check((await stepId()) === 'sign', 'the skip line on the card skips by click too');

@@ -38,6 +38,7 @@ function resonate(ctx: Parameters<TechniqueKit['effects']['cast']>[0], e: import
     g.combat.hitEnemy(e, 60 * ctx.potency, { from: ctx.origin, knock: 6, lift: 3, kind: 'resonance', heavy: true });
     g.vfx.burst(e.center(), 14, 'spark', 6, COLOR);
     g.audio.play('echo.shatter', { at: e.center() });
+    g.tutorial.notify('shattered');
   } else g.combat.hitEnemy(e, 7 * ctx.potency, { from: ctx.origin, kind: 'resonance', stagger: false });
 }
 

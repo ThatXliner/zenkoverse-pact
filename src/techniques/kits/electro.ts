@@ -1023,6 +1023,7 @@ export const electro: TechniqueKit = {
       // Static: running builds a little charge, as far as static goes, and sparks at the feet say so.
       if (!wet && g.player.grounded && g.player.planarSpeed.value > 4.5 && t.resource < STATIC_CAP) {
         t.resource = Math.min(STATIC_CAP, t.resource + STATIC_RATE * dt);
+        g.tutorial.notify('static');
         if ((staticNext -= dt) <= 0) {
           staticNext = 0.12 + Math.random() * 0.12;
           const f = g.player.position.clone().add(new THREE.Vector3(rnd(0.25), 0.05, rnd(0.25)));

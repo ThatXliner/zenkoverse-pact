@@ -1,6 +1,9 @@
 import { signal, computed } from '@preact/signals';
+import type { TechniqueId } from '../pacts/schema';
 
-export type TutorialStepId = 'move' | 'camera' | 'primary' | 'reserve' | 'sign' | 'aura' | 'clash' | 'pact' | 'wager' | 'max' | 'done';
+// The steps every tutorial shares, a Technique's own steps (`electro.supply`),
+// and the bare-hands block's (`hands.combo`).
+export type TutorialStepId = 'move' | 'camera' | 'sign' | 'aura' | 'clash' | 'pact' | 'wager' | 'max' | 'done' | `${TechniqueId}.${string}` | `hands.${string}`;
 export type PauseTab = 'menu' | 'settings' | 'controls' | 'codex' | 'map';
 export type EncounterId = 'sparring' | 'kuroda' | 'ancient' | 'dummy-room' | 'city-alley' | 'city-canal' | 'kuroda-yard' | 'kuroda-house' | 'city-roofs';
 export type DrillId = 'recoil-crane' | 'field-reading' | 'striking-posts' | 'heat-quench' | 'tension-lanes' | 'electro-wet-stone' | 'friction-suriashi' | 'dark-kaeshi' | 'fuel-dokasen';

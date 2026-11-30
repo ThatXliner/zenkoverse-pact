@@ -55,8 +55,10 @@ export function Workshop({ game }: { game: Game }) {
   const select = (id: string) => { selectedId.value = id; setFocus(null); setConfirm(false); setMoveTo(null); };
   const update = (p: Pact) => { book.saveDraft(p); selectedId.value = p.id; };
   const newDraft = (from?: Pact) => {
-    const shape = Object.keys(kit.shapes)[0]!;
-    const base: Pact = from ? { ...structuredClone(from), name: `${from.name} (copy)` } : { id: '', technique: kit.id, name: 'New Pact', slot: 'primary', grant: { shape, behaviors: [] }, clauses: [] };
+    // A new Pact starts on the key the Technique strikes with, as a shape that key can cast.
+    const slot = kit.strikes ?? 'primary';
+    const shape = Object.keys(kit.shapes).find((k) => slotAccepts(slot, kit.shapes[k]!.kinds)) ?? Object.keys(kit.shapes)[0]!;
+    const base: Pact = from ? { ...structuredClone(from), name: `${from.name} (copy)` } : { id: '', technique: kit.id, name: 'New Pact', slot, grant: { shape, behaviors: [] }, clauses: [] };
     const id = `${kit.id}.${Date.now().toString(36)}`;
     update({ ...base, id, inscribed: undefined, inscribedAt: undefined });
     setNameNew(id);

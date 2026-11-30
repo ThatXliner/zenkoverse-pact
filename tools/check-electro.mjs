@@ -457,14 +457,14 @@ const catchCrate = async () => {
 };
 
 // ------------------------------------------------------------------ the tutorial
-console.log('\nthe tutorial\'s Reserve step, with Electro');
-await api((g) => { const G = g.game; G.techniques.resource = 0; g.technique('electro'); G.startRun(); g.teleport('courtyard'); g.camera('third'); g.god(true); g.tutorialStep('reserve'); g.step(10); });
-check(await page.evaluate(() => /as the crate reaches you/.test(document.body.innerText) && !/Hold right click as the crate/i.test(document.body.innerText)), 'the card asks to meet the crate, not to hold the key');
+console.log('\nthe tutorial\'s Impact Conversion step, with Electro');
+await api((g) => { const G = g.game; G.techniques.resource = 0; g.technique('electro'); G.startRun(); g.teleport('courtyard'); g.camera('third'); g.god(true); g.tutorialStep('electro.convert'); g.step(10); });
+check(await page.evaluate(() => /as the crate lands on you/.test(document.body.innerText) && !/Hold right click as the crate/i.test(document.body.innerText)), 'the card asks to meet the crate, not to hold the key');
 let caught = false;
 for (let i = 0; i < 4 && !caught; i++) {
   await catchCrate();
   await step(30);
-  caught = await api((g) => g.game.tutorial.stepId !== 'reserve');
+  caught = await api((g) => g.game.tutorial.stepId !== 'electro.convert');
 }
 check(caught, `Impact Conversion on a falling crate clears the step (now at "${await api((g) => g.game.tutorial.stepId)}")`);
 await api((g) => g.game.tutorial.skip());

@@ -178,7 +178,8 @@ console.log('out of the gate, through the cutting, over the pass to the crossing
   check(out?.state === 'standing', `the outskirts stand (${out?.slices} slices, slowest ${out?.worstSlice} ms)`);
   const city = w.regions.find((r) => r.id === 'city');
   check(city?.state === 'standing' && w.regions.find((r) => r.id === 'pass')?.state !== 'building', `the city stands (${city?.slices} slices, slowest ${city?.worstSlice} ms: ${Object.entries(city?.phases ?? {}).map(([k, v]) => `${k} ${v}`).join(', ')})`);
-  for (const cue of ['step.gravel', 'step.stone', 'step.wood']) check(sounds.includes(cue), `${cue} underfoot on the way`);
+  // A walk's steps or a run's (src/audio/surfaces.ts).
+  for (const cue of ['step.gravel', 'step.stone', 'step.wood']) check(sounds.includes(cue) || sounds.includes(`${cue}.run`), `${cue} underfoot on the way`);
   await shot('20-plaza-top');
   const steps = await api((g) => { const V = g.game.player.position.constructor, o = g.world().origins.city; const at = (x, y, z) => g.game.world.surfaceAt(new V(x + o[0], y + o[1], z + o[2]), 'ground'); return { road: at(0, 0.1, 23), park: at(0, 0.1, 32), shrine: at(-42, 0.1, 2), canal: at(-20, -1.5, 43.5), board: g.game.world.surfaceAt(new V(o[0], o[1], o[2]), 'wood') }; });
   check(steps.road === 'stone' && steps.park === 'grass' && steps.shrine === 'gravel' && steps.canal === 'water' && steps.board === 'wood', `the city's own footsteps: asphalt ${steps.road}, park ${steps.park}, shrine ${steps.shrine}, canal ${steps.canal}, boards ${steps.board}`);

@@ -681,12 +681,14 @@ export class Enemy {
       this.smearT = 0;
     }
     if (this.grounded && this.airT > 0.2) {
+      g.audio.play('body.fall', { at: this.position, weight: Math.min(1, this.airT / 0.8) });
       g.vfx.burst(this.position.clone().add(new THREE.Vector3(0, 0.1, 0)), 5, 'debris', 3);
       g.vfx.ring(this.position.clone().add(new THREE.Vector3(0, 0.06, 0)), 0x9c8b72, 0.3, 1.4, 0.35);
       this.airT = 0;
     } else if (this.grounded) {
       this.airT = 0;
       if (v > 3 && this.smearT > 0.03) g.vfx.burst(this.position.clone().add(new THREE.Vector3(0, 0.05, 0)), 1, 'debris', 1.5);
+      if (v > 2.5) g.audio.play('body.slide', { at: this.position, gain: Math.min(1, v / 7) });
     }
     this.lastCenter.copy(c);
   }

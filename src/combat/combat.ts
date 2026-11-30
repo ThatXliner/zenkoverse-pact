@@ -4,6 +4,7 @@ import type { Game } from '../app/game';
 import { hud, banner } from '../app/game';
 import { setState } from '../app/state';
 import type { Enemy } from './enemies';
+import type { CueName } from '../audio/cues';
 import { AURA } from './field';
 import { Eyes } from '../eyes/eyes';
 import type { EyeId } from '../eyes/registry';
@@ -64,7 +65,7 @@ export class Combat {
   // (`stop`), may go through a field's reinforcement (`pierce`) and carry
   // extra posture damage to a boss (`poise`), letters its own word and
   // colour on a heavy hit, and trains no Technique.
-  hitEnemy(e: Enemy, amount: number, opts: { from?: THREE.Vector3; knock?: number; lift?: number; kind?: 'kinetic' | 'cold' | 'pulse' | 'resonance' | 'cut' | 'heat' | 'shock'; heavy?: boolean; stagger?: boolean; melee?: MeleeWeight; stop?: number; pierce?: boolean; poise?: number; word?: string; color?: number; tick?: boolean } = {}): number {
+  hitEnemy(e: Enemy, amount: number, opts: { from?: THREE.Vector3; knock?: number; lift?: number; kind?: 'kinetic' | 'cold' | 'pulse' | 'resonance' | 'cut' | 'heat' | 'shock'; heavy?: boolean; stagger?: boolean; melee?: MeleeWeight; stop?: number; pierce?: boolean; poise?: number; word?: string; color?: number; tick?: boolean; sound?: CueName } = {}): number {
     const g = this.game;
     // A Wager's harder strike, on the blows of the cast that declared it (src/techniques/wagers.ts).
     const wager = g.techniques.wagers.boost;
@@ -86,7 +87,10 @@ export class Combat {
       if (e.isBoss) combatUi.boss.value = { name: e.def.title ?? e.def.name, frac: Math.max(0, e.hp / e.maxHp), color: e.def.emissive ?? 0xff6a1a };
       return final;
     }
-    g.audio.hit(final, e.center());
+    // A blow sounds as itself (a bare-hand blow names its own) or by its weight;
+    // one a settled field took sounds blocked as well.
+    if (opts.sound) g.audio.play(opts.sound, { at: e.center() }); else g.audio.hit(final, e.center());
+    if (e.field?.open && !opts.pierce) g.audio.play('hit.guarded', { at: e.center() });
     this.number(e.center(), String(final), wager > 1 ? '#ffd34d' : m > 1.1 ? '#ffb0ff' : '#f3eee4', final >= 40);
     // Hit-stop by the blow's weight: a jab catches for a frame or two, a
     // heavy blow holds long enough to see, and the heaviest holds an inked
@@ -148,6 +152,7 @@ export class Combat {
     }
     g.cam.kick({ fov: -4, pitch: opts.from ? 0.02 : 0 });
     if (opts.self) g.audio.play('hurt.self'); else g.audio.play('hurt', { weight: Math.min(1, a / 40) });
+    if (!opts.self && !opts.pierce && g.aura.reinforce < 0.9) g.audio.play('hit.guarded');
     if (!opts.self) { if (!opts.melee) this.invuln = 0.35; g.techniques.struck(); g.techniques.charge = Math.min(1, g.techniques.charge + a / 220); }
     g.book.observe('lowHealthFraction', this.hp / this.maxHp < 0.35 ? 1 : 0);
     if (this.hp <= 0 && !g.net) this.defeat();

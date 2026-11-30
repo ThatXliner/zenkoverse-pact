@@ -15,7 +15,7 @@ import { bedWeights, emptyWeights, PLACE_OF, PLACES, BEDS, type Place } from './
 import { Tap } from './tap';
 import { put } from './param';
 import { clashUi } from '../combat/clash';
-import { STEP_CUE, type Surface } from './surfaces';
+import { landCue, otherStepCue, stepCue, type Surface } from './surfaces';
 
 // The mixer. Nothing exists until the first click or key (browsers refuse to
 // play before one, and the game should not try): then the context, the buses,
@@ -57,6 +57,8 @@ export interface SoundEvent {
   at: [number, number, number] | null;
   gain: number;
   layers: number;
+  // The recordings this play picked, one per recorded layer.
+  takes: string[];
 }
 
 export interface AudioView {
@@ -122,6 +124,12 @@ export class Audio {
   private readonly streamAt = new THREE.Vector3();
   private gestureAt: number | null = null;
   private hum: { gain: GainNode; tone: ConstantSourceNode; filter: BiquadFilterNode; level: number; stop: () => void } | null = null;
+  // The take each recorded layer played last, so the next play picks another.
+  private lastTake = new WeakMap<Layer, string>();
+  // Loops held by a caller that renews them every frame (`hold`), by key.
+  private held = new Map<string, Held>();
+  private turnYaw: number | null = null;
+  private turnAt = 0;
   // A cue a kit plays is offered here first; online, the room's wire sends it on.
   mirror: ((cue: CueName, at: THREE.Vector3 | null, gain: number, pitch: number) => void) | null = null;
   readonly log: SoundEvent[] = [];
@@ -150,17 +158,10 @@ export class Audio {
     // Glue first (a gentle compressor that sits the music, the bed and the
     // cues together), then a hard limiter, so a Maximum Output on top of a
     // fight never clips.
-    const glue = ctx.createDynamicsCompressor();
-    glue.threshold.value = -16; glue.knee.value = 8; glue.ratio.value = 3; glue.attack.value = 0.012; glue.release.value = 0.28;
-    const limiter = ctx.createDynamicsCompressor();
-    limiter.threshold.value = -6; limiter.knee.value = 0; limiter.ratio.value = 20; limiter.attack.value = 0.001; limiter.release.value = 0.12;
-    // The compressors add their own make-up gain, and a fast transient gets
-    // through the limiter's attack: a decibel of headroom keeps the peaks of a
-    // Maximum Output over a fight under 0 dBFS (check:audio measures them).
-    const trim = ctx.createGain();
-    trim.gain.value = 0.89;
-    this.master.connect(glue).connect(limiter).connect(trim).connect(ctx.destination);
-    this.out = trim;
+    const chain = masterChain(ctx);
+    this.master.connect(chain.input);
+    chain.output.connect(ctx.destination);
+    this.out = chain.output;
 
     this.musicBus = ctx.createGain();
     this.duckMusic = ctx.createGain();
@@ -215,7 +216,8 @@ export class Audio {
       if (now - (this.last.get(name) ?? -Infinity) < cue.every * 1000) return;
       this.last.set(name, now);
     }
-    this.record({ t: now, cue: name, bus: cue.bus, ctx: ctx ? ctx.state as SoundEvent['ctx'] : 'none', at: opts.at ? [round(opts.at.x), round(opts.at.y), round(opts.at.z)] : null, gain: round(gain), layers: cue.layers.length });
+    const event: SoundEvent = { t: now, cue: name, bus: cue.bus, ctx: ctx ? ctx.state as SoundEvent['ctx'] : 'none', at: opts.at ? [round(opts.at.x), round(opts.at.y), round(opts.at.z)] : null, gain: round(gain), layers: cue.layers.length, takes: [] };
+    this.record(event);
     if (cue.net && !opts.remote) this.mirror?.(name, opts.at ?? null, gain, opts.pitch ?? 1);
     if (!ctx || !running) return;
     const t = ctx.currentTime + 0.005;
@@ -230,7 +232,7 @@ export class Audio {
     }
     const pitch = opts.pitch ?? 1, weight = opts.weight ?? 1;
     let longest = 0;
-    for (const layer of cue.layers) longest = Math.max(longest, this.layer(ctx, out, t, layer, pitch, weight));
+    for (const layer of cue.layers) longest = Math.max(longest, this.layer(ctx, out, t, layer, pitch, weight, event.takes));
     // Let the graph go once the last layer and its reverb have died.
     window.setTimeout(() => out.disconnect(), (longest + 3) * 1000);
     if (cue.duck) this.duck(cue.duck);
@@ -243,18 +245,75 @@ export class Audio {
     this.play(name, { at, weight, pitch: 1.08 - weight * 0.16 });
   }
 
-  // The player's own step, on what the controller says is underfoot.
+  // The player's own step, on what the controller says is underfoot: a
+  // walk's takes or a run's, and the weight under it grows with the pace.
   footstep(tag: string, speed: number): void {
     const s = this.game.world.surfaceAt(this.game.player.position, tag);
-    this.play(STEP_CUE[s], { gain: THREE.MathUtils.clamp(0.55 + speed * 0.06, 0.6, 1.1), pitch: 0.96 + Math.random() * 0.08 });
+    this.play(stepCue(s, speed), { gain: THREE.MathUtils.clamp(0.7 + speed * 0.05, 0.75, 1.1), pitch: 0.97 + Math.random() * 0.06, weight: THREE.MathUtils.clamp((speed - 2) / 5, 0, 1) });
   }
 
+  // A landing, by how fast the body came down: the surface's own landing and
+  // a body thud under it (not in water), both heavier for a longer fall.
   land(v: number): void {
     const s = this.game.world.surfaceAt(this.game.player.position, this.game.player.surface);
-    if (s === 'water') { this.play('land.water'); return; }
-    this.play('land', { weight: THREE.MathUtils.clamp(v / 12, 0.1, 1), gain: THREE.MathUtils.clamp(v / 8, 0.35, 1.2) });
-    this.play(STEP_CUE[s], { gain: 0.7 });
+    const weight = THREE.MathUtils.clamp((v - 2) / 12, 0.05, 1);
+    if (s !== 'water') this.play('land', { weight, gain: THREE.MathUtils.clamp(0.4 + v / 14, 0.45, 1.1), pitch: 1.04 - weight * 0.1 });
+    this.play(landCue(s), { weight, gain: THREE.MathUtils.clamp(0.55 + v / 16, 0.6, 1.1) });
   }
+
+  // A sound that lasts while its caller keeps it: called every frame it
+  // follows `at`, `gain` and `pitch`, and fades out a moment after the calls
+  // stop (or at once on `release`). Its recordings loop; its synthesized
+  // layers sound once, as it starts. Online, a `net` cue is renewed at the
+  // other players every `every` seconds and held there as long.
+  hold(name: CueName, opts: { at?: THREE.Vector3; gain?: number; pitch?: number } = {}, key: string = name, ttl = 0.12): void {
+    const ctx = this.ctx, cue: Cue = CUES[name];
+    if (!ctx || ctx.state !== 'running') return;
+    const now = performance.now(), local = !key.startsWith('remote:');
+    let h = this.held.get(key);
+    if (!h) {
+      // `out` takes the caller's level every frame; `fade` alone is scheduled, in and out.
+      const out = ctx.createGain(), fade = ctx.createGain();
+      out.gain.value = opts.gain ?? 1;
+      fade.gain.setValueAtTime(0, ctx.currentTime);
+      fade.gain.linearRampToValueAtTime(1, ctx.currentTime + 0.04);
+      const panner = opts.at ? this.panner(ctx, opts.at) : null;
+      const tail = panner ? out.connect(fade).connect(panner) : out.connect(fade);
+      tail.connect(this.dry);
+      if (cue.wet) { const s = ctx.createGain(); s.gain.value = cue.wet; tail.connect(s).connect(this.send); }
+      const t = ctx.currentTime + 0.005;
+      const event: SoundEvent = { t: now, cue: name, bus: cue.bus, ctx: 'running', at: opts.at ? [round(opts.at.x), round(opts.at.y), round(opts.at.z)] : null, gain: round(opts.gain ?? 1), layers: cue.layers.length, takes: [] };
+      const sources: AudioBufferSourceNode[] = [];
+      for (const layer of cue.layers) {
+        if ('syn' in layer) { this.layer(ctx, out, t, layer, opts.pitch ?? 1, 1, event.takes); continue; }
+        const src = this.source(ctx, out, t, layer, opts.pitch ?? 1, 1, event.takes);
+        if (src) { src.loop = true; sources.push(src); }
+      }
+      this.record(event);
+      h = { out, fade, panner, sources, until: 0, ttl, sent: -Infinity };
+      this.held.set(key, h);
+    }
+    if (cue.net && local && now - h.sent > (cue.every ?? 0.3) * 1000) { h.sent = now; this.mirror?.(name, opts.at ?? null, opts.gain ?? 1, opts.pitch ?? 1); }
+    h.until = now + h.ttl * 1000;
+    put(h.out.gain, opts.gain ?? 1);
+    if (h.panner && opts.at) { put(h.panner.positionX, opts.at.x); put(h.panner.positionY, opts.at.y); put(h.panner.positionZ, opts.at.z); }
+    if (opts.pitch) for (const s of h.sources) put(s.playbackRate, opts.pitch);
+  }
+
+  // Ends a held sound now, with a short fade so it never clicks.
+  release(key: string): void {
+    const h = this.held.get(key), ctx = this.ctx;
+    if (!h || !ctx) return;
+    this.held.delete(key);
+    const t = ctx.currentTime;
+    h.fade.gain.cancelScheduledValues(t);
+    h.fade.gain.setValueAtTime(h.fade.gain.value, t);
+    h.fade.gain.linearRampToValueAtTime(0, t + 0.06);
+    for (const s of h.sources) s.stop(t + 0.08);
+    window.setTimeout(() => { h.out.disconnect(); h.fade.disconnect(); }, 400);
+  }
+
+  get holding(): string[] { return [...this.held.keys()]; }
 
   // Pulls the bed and the score down by `amount` and lets them back over a second.
   duck(amount: number): void {
@@ -330,6 +389,16 @@ export class Audio {
       if (!open && hum.level < 0.002) { hum.stop(); this.hum = null; }
     }
 
+    // A held sound whose caller has stopped renewing it, or a world that has stopped, lets it go.
+    for (const [key, h] of this.held) if (performance.now() > h.until || !worldRunning()) this.release(key);
+    // A sharp turn of the body moves its clothes.
+    if (inWorld && worldRunning() && !g.cutscenes.active) {
+      const yaw = g.cam.yaw, prev = this.turnYaw ?? yaw;
+      const rate = Math.abs(Math.atan2(Math.sin(yaw - prev), Math.cos(yaw - prev))) / Math.max(raw, 1e-3);
+      this.turnYaw = yaw;
+      if (rate > 7 && t > this.turnAt) { this.play('cloth.turn', { gain: Math.min(1, rate / 14), pitch: 0.95 + Math.random() * 0.1 }); this.turnAt = t + 0.35; }
+    } else this.turnYaw = null;
+
     // Blind (Blink's Maximum Output) or low on health: the world closes in.
     const hpFrac = g.combat.hp / g.combat.maxHp;
     const low = inWorld && hpFrac > 0 && hpFrac < 0.3;
@@ -345,7 +414,7 @@ export class Audio {
       if (speed < 0.6) { this.steps.set(e, 0.25); continue; }
       const prev = this.steps.get(e) ?? 0.25, next = prev + raw * speed * 0.62;
       this.steps.set(e, next);
-      if (Math.floor(prev) !== Math.floor(next)) this.play(STEP_CUE[this.bodySurface(e.position)], { at: e.position, gain: 0.8 });
+      if (Math.floor(prev) !== Math.floor(next)) this.play(otherStepCue(this.bodySurface(e.position)), { at: e.position, gain: 0.8, weight: THREE.MathUtils.clamp((speed - 2) / 5, 0, 1) });
     }
   }
 
@@ -389,26 +458,35 @@ export class Audio {
   }
 
   // Renders one cue offline, dry and unplaced, and measures it: how a check
-  // hears a cue it cannot listen to (silent means a layer is missing).
-  async render(name: CueName): Promise<{ peak: number; rms: number; seconds: number; missing: string[] }> {
+  // hears a cue it cannot listen to (silent means a layer is missing). `master`
+  // is its peak after the master's limiter at full volume: 1 or more clips.
+  async render(name: CueName): Promise<{ peak: number; rms: number; master: number; seconds: number; missing: string[]; takes: string[] }> {
     const cue: Cue = CUES[name];
-    const rate = 24000, off = new OfflineAudioContext(1, rate * 6, rate);
-    const out = off.createGain();
-    out.connect(off.destination);
+    const rate = 24000, off = new OfflineAudioContext(2, rate * 6, rate);
+    const out = off.createGain(), merge = off.createChannelMerger(2);
+    out.connect(merge, 0, 0);
+    const chain = masterChain(off);
+    out.connect(chain.input);
+    chain.output.connect(merge, 0, 1);
+    merge.connect(off.destination);
     const missing = cue.layers.flatMap((l) => ('s' in l ? l.s.filter((n) => !this.library.has(n)) : []));
     let seconds = 0;
-    for (const layer of cue.layers) seconds = Math.max(seconds, this.layer(off as unknown as AudioContext, out, 0, layer, 1, 1));
-    const d = (await off.startRendering()).getChannelData(0);
+    const takes: string[] = [];
+    for (const layer of cue.layers) seconds = Math.max(seconds, this.layer(off as unknown as AudioContext, out, 0, layer, 1, 1, takes));
+    const done = await off.startRendering(), d = done.getChannelData(0), m = done.getChannelData(1);
     const n = Math.min(d.length, Math.max(1, Math.ceil(seconds * rate)));
-    let peak = 0, sum = 0;
-    for (let i = 0; i < n; i++) { const x = Math.abs(d[i]!); peak = Math.max(peak, x); sum += x * x; }
-    return { peak: Math.round(peak * 1000) / 1000, rms: Math.round(Math.sqrt(sum / n) * 10000) / 10000, seconds: round(seconds), missing };
+    let peak = 0, sum = 0, master = 0;
+    for (let i = 0; i < n; i++) { const x = Math.abs(d[i]!); peak = Math.max(peak, x); sum += x * x; master = Math.max(master, Math.abs(m[i]!)); }
+    return { peak: Math.round(peak * 1000) / 1000, rms: Math.round(Math.sqrt(sum / n) * 10000) / 10000, master: Math.round(master * 1000) / 1000, seconds: round(seconds), missing, takes };
   }
 
   // A cue another player's wire sent: played at their body unless it names a place.
   replay(name: unknown, at: THREE.Vector3 | null, gain: unknown, pitch: unknown, body: THREE.Vector3): void {
     if (!isCue(name)) return;
     const n = (x: unknown, d: number) => (typeof x === 'number' && Number.isFinite(x) ? THREE.MathUtils.clamp(x, 0, 4) : d);
+    const cue: Cue = CUES[name];
+    // A held sound arrives as a renewal every `every` seconds, and is held here a little longer than that.
+    if (cue.loop) { this.hold(name, { at: at ?? body, gain: n(gain, 1), pitch: n(pitch, 1) || 1 }, `remote:${name}:${Math.round(body.x)},${Math.round(body.z)}`, (cue.every ?? 0.3) * 1.6); return; }
     this.play(name, { at: at ?? body, gain: n(gain, 1), pitch: n(pitch, 1) || 1, remote: true });
   }
 
@@ -464,28 +542,44 @@ export class Audio {
     return p;
   }
 
-  private layer(ctx: AudioContext, out: AudioNode, t0: number, layer: Layer, pitch: number, weight: number): number {
-    const t = t0 + (layer.at ?? 0);
-    const scale = layer.w ? 1 - layer.w + layer.w * weight : 1;
-    const gain = (layer.gain ?? 1) * scale;
-    if (gain <= 0.001) return 0;
+  private layer(ctx: AudioContext, out: AudioNode, t0: number, layer: Layer, pitch: number, weight: number, takes: string[]): number {
     if ('syn' in layer) {
-      const v: Voice = { ctx, out, t, gain, pitch: pitch * (layer.pitch ?? 1), noise: (k) => this.noise[k] };
+      const gain = layerGain(layer, weight);
+      if (gain <= 0.001) return 0;
+      const v: Voice = { ctx, out, t: t0 + (layer.at ?? 0), gain, pitch: pitch * (layer.pitch ?? 1), noise: (k) => this.noise[k] };
       return (layer.at ?? 0) + SYNTHS[layer.syn](v, layer.p ?? {});
     }
+    const src = this.source(ctx, out, t0, layer, pitch, weight, takes);
+    return src ? (layer.at ?? 0) + Math.min(layer.len ?? Infinity, src.buffer!.duration / src.playbackRate.value) : 0;
+  }
+
+  // One of a recorded layer's takes, never the one it played last, its pitch
+  // and level nudged a little so a run of steps never repeats exactly.
+  private source(ctx: AudioContext, out: AudioNode, t0: number, layer: Extract<Layer, { s: readonly string[] }>, pitch: number, weight: number, takes: string[]): AudioBufferSourceNode | null {
+    const vary = layer.vary ?? 0.03;
+    const gain = layerGain(layer, weight) * (1 + (Math.random() * 2 - 1) * vary * 1.5);
+    if (gain <= 0.001) return null;
     const ready = layer.s.filter((n) => this.library.has(n));
-    const buf = this.library.get(ready[Math.floor(Math.random() * ready.length)] ?? '');
-    if (!buf) return 0;
+    const fresh = ready.length > 1 ? ready.filter((n) => n !== this.lastTake.get(layer)) : ready;
+    const name = fresh[Math.floor(Math.random() * fresh.length)];
+    const buf = name ? this.library.get(name) : undefined;
+    if (!name || !buf) return null;
+    this.lastTake.set(layer, name);
+    takes.push(name);
     const src = ctx.createBufferSource();
     src.buffer = buf;
-    src.playbackRate.value = pitch * (layer.pitch ?? 1) * (1 + (Math.random() * 2 - 1) * (layer.vary ?? 0.03));
+    src.playbackRate.value = pitch * (layer.pitch ?? 1) * (1 + (Math.random() * 2 - 1) * vary);
     const g = ctx.createGain();
     g.gain.value = gain;
     let node: AudioNode = src;
     if (layer.lp) { const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = layer.lp; node = node.connect(f); }
+    if (layer.hp) { const f = ctx.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = layer.hp; node = node.connect(f); }
     node.connect(g).connect(out);
+    const t = t0 + (layer.at ?? 0);
     src.start(t);
-    return (layer.at ?? 0) + buf.duration / src.playbackRate.value;
+    // Cut short: a 40 ms fade to the stop, so the cut never clicks.
+    if (layer.len) { g.gain.setValueAtTime(gain, t + Math.max(0, layer.len - 0.04)); g.gain.linearRampToValueAtTime(0, t + layer.len); src.stop(t + layer.len + 0.01); }
+    return src;
   }
 
   private record(e: SoundEvent): void {
@@ -494,12 +588,39 @@ export class Audio {
   }
 }
 
+// The master's end: glue first (a gentle compressor that sits the music, the
+// bed and the cues together), then a hard limiter, so a Maximum Output on top
+// of a fight never clips. The compressors add their own make-up gain, and a
+// fast transient gets through the limiter's attack: a decibel of headroom
+// keeps the peaks of a Maximum Output over a fight under 0 dBFS (check:audio
+// measures them). Audio.render runs each cue through a copy of it.
+function masterChain(ctx: BaseAudioContext): { input: AudioNode; output: AudioNode } {
+  const glue = ctx.createDynamicsCompressor();
+  glue.threshold.value = -16; glue.knee.value = 8; glue.ratio.value = 3; glue.attack.value = 0.012; glue.release.value = 0.28;
+  const limiter = ctx.createDynamicsCompressor();
+  limiter.threshold.value = -6; limiter.knee.value = 0; limiter.ratio.value = 20; limiter.attack.value = 0.001; limiter.release.value = 0.12;
+  const trim = ctx.createGain();
+  trim.gain.value = 0.89;
+  glue.connect(limiter).connect(trim);
+  return { input: glue, output: trim };
+}
+
 function worldRunning(): boolean {
   const k = appState.value.kind;
   return k !== 'paused' && k !== 'workshop' && k !== 'title' && k !== 'boot';
 }
 
 const round = (x: number): number => Math.round(x * 100) / 100;
+
+interface Held { out: GainNode; fade: GainNode; panner: PannerNode | null; sources: AudioBufferSourceNode[]; until: number; ttl: number; sent: number }
+
+// A layer's level at this play's weight. A positive `w` is the share of it
+// that grows with the weight (a run's heel under a walk's step); a negative
+// one is the share that fades as the weight grows.
+function layerGain(layer: Layer, weight: number): number {
+  const w = layer.w ?? 0;
+  return (layer.gain ?? 1) * (w >= 0 ? 1 - w + w * weight : 1 + w * weight);
+}
 
 // A room's impulse response: a few early reflections, then a noise tail that
 // darkens as it dies (high frequencies die first in a real room).

@@ -15,6 +15,13 @@
 // title, blow), hit weight by damage, the aura, the drill, the interface,
 // other bodies' steps placed in the world, and the volume settings surviving
 // a reload. Fails on any page error.
+// The recordings: every surface's steps play four or more takes of their own,
+// never the same twice running; every Technique cue, blow, landing and fall
+// has a recorded layer that loaded; Electro's held line holds a loop for as
+// long as the key is down and lets it go on release; bare-hand blows sound
+// as themselves; and no cue alone, through a copy of the master's chain at
+// full volume, reaches full scale. tools/record-cues.mjs records them all
+// through the real master to listen to.
 // Usage: node tools/check-audio.mjs [url] [--port 4412]
 import { chromium } from 'playwright';
 import { resolveTarget } from './lib/target.mjs';
@@ -89,6 +96,35 @@ console.log('every cue, rendered offline');
   const missing = rows.filter(([, r]) => r?.missing.length).map(([n, r]) => `${n} (${r.missing.join(', ')})`);
   check(rows.length > 100 && !silent.length, `all ${rows.length} cues make sound${silent.length ? `; silent: ${silent.join(', ')}` : ''}`);
   check(!missing.length, `every recording a cue names is in the library${missing.length ? `; missing: ${missing.join('; ')}` : ''}`);
+  // Each cue alone at full volume through the master's limiter: 1 or more is full scale, a clip.
+  const loudest = rows.filter(([, r]) => r).sort((a, b) => b[1].master - a[1].master);
+  const over = loudest.filter(([, r]) => r.master >= 1);
+  check(!over.length, `no cue clips the master (loudest ${loudest.slice(0, 3).map(([n, r]) => `${n} ${r.master}`).join(', ')})${over.length ? `; over: ${over.map(([n, r]) => `${n} ${r.master}`).join(', ')}` : ''}`);
+  const physical = /^(recoil|rime|electro|shift|echo|tension|dark|friction|fuel|blink|heat|melee|hit|land|step|body|hurt)\./;
+  const shapes = await page.evaluate((ns) => ns.map((n) => [n, window.game.audioCue(n)]), rows.map(([n]) => n).filter((n) => physical.test(n) || n === 'land'));
+  const bare = shapes.filter(([, c]) => !c.recorded.length).map(([n]) => n);
+  const unloaded = rows.filter(([n, r]) => physical.test(n) && r && !r.takes.length).map(([n]) => n);
+  check(shapes.length > 200 && !bare.length && !unloaded.length, `every one of ${shapes.length} Technique, blow, step, landing and fall cues plays a recorded layer that loaded${bare.length ? `; synth only: ${bare.join(', ')}` : ''}${unloaded.length ? `; nothing loaded: ${unloaded.join(', ')}` : ''}`);
+}
+
+console.log('every surface plays its own recorded takes');
+{
+  const names = (await api((g) => g.audioCues())).filter((n) => /^step\.[a-z]+(\.run|\.other)?$/.test(n));
+  const seen = {};
+  for (const n of names) {
+    await clear();
+    await api((g, n) => { for (let i = 0; i < 16; i++) g.game.audio.play(n); }, n);
+    const takes = (await view()).log.filter((e) => e.cue === n).map((e) => e.takes[0]);
+    const repeats = takes.filter((t, i) => i > 0 && t === takes[i - 1]).length;
+    seen[n] = new Set(takes);
+    check(takes.length === 16 && takes.every(Boolean) && seen[n].size >= 4 && !repeats, `${n}: ${seen[n].size} recorded takes in 16 steps, ${repeats} twice running`);
+  }
+  const walks = names.filter((n) => /^step\.[a-z]+$/.test(n));
+  const shared = walks.flatMap((a, i) => walks.slice(i + 1).filter((b) => [...seen[a]].some((t) => seen[b].has(t)) && !/water|sand|ice/.test(a + b)).map((b) => `${a}/${b}`));
+  check(walks.length >= 9 && !shared.length, `${walks.length} surfaces (${walks.map((n) => n.slice(5)).join(', ')}) walk on takes of their own${shared.length ? `; shared: ${shared.join(', ')}` : ''}`);
+  const others = names.filter((n) => n.endsWith('.other') && !/water|sand|ice/.test(n));
+  const echoed = others.filter((n) => [...seen[n]].some((t) => seen[n.replace('.other', '')].has(t)));
+  check(!echoed.length, `other bodies step on different takes from the player's${echoed.length ? `; the same: ${echoed.join(', ')}` : ''}`);
 }
 await page.locator('.card', { hasText: 'Recoil' }).click();
 await page.getByRole('button', { name: 'Skip tutorial' }).click();
@@ -226,7 +262,7 @@ console.log('the tab goes away and comes back');
 }
 
 console.log('footsteps per surface');
-for (const [where, want] of [[[0, 0.6, -12], 'step.wood'], [[0, 0.6, 4], 'step.stone'], [[-8, 0.6, 8], 'step.gravel'], [[-34, 0.6, 0], 'step.grass'], [[11, -0.6, 11], 'step.water'], [[14.6, 0.6, 11], 'step.wet'], [[0, 0.3, 31], 'step.gravel'], [[2, 1.3, 47], 'step.wood'], [[-38.6, 0, 2], 'step.water']]) {
+for (const [where, want] of [[[0, 0.6, -12], 'step.wood'], [[0, 0.6, 4], 'step.stone'], [[-8, 0.6, 8], 'step.sand'], [[-34, 0.6, 0], 'step.grass'], [[11, -0.6, 11], 'step.water'], [[14.6, 0.6, 11], 'step.wet'], [[0, 0.3, 31], 'step.gravel'], [[2, 1.3, 47], 'step.wood'], [[-38.6, 0, 2], 'step.water']]) {
   await api((g, p) => { g.teleport(p); g.look(0, 0); }, where);
   await wait(300);
   await clear();
@@ -234,7 +270,7 @@ for (const [where, want] of [[[0, 0.6, -12], 'step.wood'], [[0, 0.6, 4], 'step.s
   await wait(900);
   await api((g) => g.hold('forward', false));
   const log = (await view()).log.filter((e) => e.cue.startsWith('step.'));
-  check(log.some((e) => e.cue === want), `${want} at ${where.join(',')}: ${[...new Set(log.map((e) => e.cue))].join(', ') || 'no steps'}`);
+  check(log.some((e) => e.cue === want) && log.every((e) => e.takes.length), `${want} at ${where.join(',')}, recorded: ${[...new Set(log.map((e) => `${e.cue} ${e.takes.join(' ')}`))].join(', ') || 'no steps'}`);
 }
 
 console.log('every Technique: casts, Maximum Output');
@@ -257,6 +293,39 @@ for (const t of techs) {
   const log = await cues();
   check([`${t}.max.charge`, 'cutscene.title', `${t}.max.blow`].every((c) => log.includes(c)), `${t} Maximum Output: charge, title, blow (${log.filter((c) => c.startsWith(t + '.max') || c === 'cutscene.title').join(', ')})`);
   check(log.some((c) => c.startsWith(t + '.max.') && c !== `${t}.max.charge` && c !== `${t}.max.blow`), `${t} Maximum Output has its inhale or rush and tail`);
+}
+
+console.log("Electro's held line");
+{
+  await api((g) => { g.technique('electro'); g.teleport('courtyard'); g.game.techniques.resource = 100; });
+  await clear();
+  await api((g) => { g.cast('secondary'); g.hold('secondary', true); });
+  await wait(600);
+  const held = await api((g) => g.game.audio.holding);
+  const log = (await view()).log.filter((e) => e.cue === 'electro.current');
+  await api((g) => g.hold('secondary', false));
+  await wait(250);
+  const after = await api((g) => g.game.audio.holding);
+  check(held.includes('electro.current') && log.length === 1 && log[0].takes.some((t) => t.startsWith('arc_loop')), `held, the line is one recorded arc loop, not a string of one-shots (${log.length} started, ${log[0]?.takes.join(' ')})`);
+  check(!after.includes('electro.current'), `let go, the loop stops (${after.join(', ') || 'nothing held'})`);
+  await api((g) => g.technique('recoil'));
+}
+
+console.log('bare hands: each blow sounds as itself');
+{
+  // Frame by frame, as tools/check-melee.mjs throws them: a body in reach, then none.
+  const tap = async () => { await page.keyboard.press('KeyR'); await api((g) => g.step(16, 1 / 60)); };
+  await api((g) => { g.loop(false); g.game.encounters.reset(); g.camera('third'); g.teleport([0, 0, 7]); g.look(0, -0.12); g.step(20, 1 / 60); });
+  await api((g) => { const G = g.game, V = G.player.position.constructor; const e = G.encounters.spawn('thug', new V(0, 0, 5.4)); e.field = null; e.castCd = 1e9; e.attackCd = 1e9; g.step(5, 1 / 60); });
+  await clear();
+  for (let i = 0; i < 3; i++) await tap();
+  const hits = (await cues()).filter((c) => c.startsWith('melee.'));
+  check(['melee.jab', 'melee.jab.hit', 'melee.cross', 'melee.cross.hit', 'melee.hook', 'melee.hook.hit'].every((c) => hits.includes(c)), `a jab, a cross and a hook each swing and land as themselves: ${hits.join(', ')}`);
+  await api((g) => { g.game.encounters.reset(); g.teleport([0, 0, 7]); g.step(40, 1 / 60); });
+  await clear();
+  await tap();
+  check((await cues()).includes('melee.whiff'), 'a jab into the air ends on the sleeve\'s snap (melee.whiff)');
+  await api((g) => g.loop(true));
 }
 
 console.log('hit weight, the aura, the drill');
@@ -305,7 +374,7 @@ console.log('other bodies, placed in the world');
   await wait(2500);
   const log = (await view()).log;
   const theirs = log.filter((e) => e.cue.startsWith('step.') && e.at);
-  check(theirs.length > 0, `opponents' footsteps are placed at them (${theirs.length})`);
+  check(theirs.length > 0 && theirs.every((e) => e.cue.endsWith('.other') && e.takes.length), `opponents' footsteps are their own recorded takes, placed at them (${theirs.length}: ${[...new Set(theirs.map((e) => e.cue))].join(', ')})`);
   check(log.some((e) => e.cue === 'enemy.swing' && e.at), 'an opponent\'s wind-up sounds where they stand');
   await api((g) => g.game.encounters.reset());
 }

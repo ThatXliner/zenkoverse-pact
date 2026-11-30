@@ -276,6 +276,8 @@ body.top-view .hud { cursor: none; }
 @keyframes place-rule { from { transform: scaleX(0); } }
 @keyframes place-word { from { opacity: 0; transform: translateY(4px); } }
 @keyframes place-fade { 0% { opacity: 0; } 6%, 80% { opacity: 1; } 100% { opacity: 0; } }
+/* On a phone the captions take the width under the compass: the name sits lower, above the player. */
+@media (max-width: 600px) { .place-title { top: 34vh; } .place-title .jp { font-size: 36px; } }
 @media (prefers-reduced-motion: reduce) {
   .place-title { animation: place-fade 5.2s linear forwards !important; }
   .place-title * { animation: none !important; }

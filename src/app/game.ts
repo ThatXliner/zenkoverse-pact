@@ -492,7 +492,8 @@ export class Game {
     if (zone?.id !== hud.zone.value?.id) hud.zone.value = zone;
     // The arrival ends when the camera lands, however long the frames took.
     if (hud.arriving.value && !this.cam.easing) hud.arriving.value = false;
-    this.places.update(raw, this.world.areaAt(this.player.position), !worldRuns.value || st.kind === 'cinematic' || hud.arriving.value);
+    // A fight, a drill or the trial has the page; a stage walked into meanwhile is named once it ends.
+    this.places.update(raw, this.world.areaAt(this.player.position), !worldRuns.value || st.kind === 'cinematic' || hud.arriving.value || this.inScene);
     this.updateInteract();
     this.renderer.setChroma(this.combat.chromaAmount());
     // A dash draws speed lines along it, as a panel would.

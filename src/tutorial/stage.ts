@@ -20,7 +20,7 @@ const GRAVITY = 9.81;
 // A crate that has had its turn is cleared this long after it appeared.
 const CRATE_LIFE = 5;
 
-interface Crate { p: PropInstance; t: number; life: number }
+interface Crate { p: PropInstance; t: number; life: number; thrown?: boolean }
 
 export class Stage {
   private dummy_: Enemy | null = null;
@@ -91,7 +91,7 @@ export class Stage {
     p.body.setLinvel({ x: (to.x - from.x) / T, y: (to.y - from.y + 0.5 * GRAVITY * T * T) / T, z: (to.z - from.z) / T }, true);
     p.body.setAngvel({ x: 2, y: 1, z: 0 }, true);
     g.audio.play('prop.drop', { at: from });
-    this.crates.push({ p, t: 0, life: CRATE_LIFE });
+    this.crates.push({ p, t: 0, life: CRATE_LIFE, thrown: true });
   }
 
   // The step is over: its crates go a moment later, and the dummy goes unless the next step needs it.
@@ -109,7 +109,10 @@ export class Stage {
     const g = this.game;
     this.crates = this.crates.filter((c) => !c.p.sealed);
     for (const c of this.crates) c.t += dt;
-    const gone = this.crates.filter((c) => !c.p.alive || (c.t > c.life && !c.p.body.isKinematic()));
+    // A thrown crate that has come to rest goes at once: the catch is for one
+    // in flight, and one lying on the aim line would be sealed first.
+    const resting = (c: Crate) => { if (!c.thrown || c.t < 0.8) return false; const v = c.p.body.linvel(); return Math.hypot(v.x, v.y, v.z) < 1; };
+    const gone = this.crates.filter((c) => !c.p.alive || ((c.t > c.life || resting(c)) && !c.p.body.isKinematic()));
     for (const c of gone) g.props.remove(c.p);
     if (gone.length) this.crates = this.crates.filter((c) => !gone.includes(c));
   }

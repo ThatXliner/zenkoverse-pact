@@ -5,6 +5,8 @@ import { KITS, techUi } from '../techniques/techniques';
 import { MASTERY_STATS, MASTERY_CONFIG, type MasteryStat } from '../mastery/mastery';
 import { auraUi } from '../combat/aura';
 import { CAMERA_LABEL } from '../player/camera';
+import { EYES } from '../eyes/registry';
+import { eyeUi } from '../eyes/ui';
 
 const SIGN_WORDS = { long: 'Full sign', short: 'Short sign', none: 'Silent activation' } as const;
 export const STAT_WORDS: Record<MasteryStat, string> = {
@@ -21,6 +23,7 @@ export function Status({ game }: { game: Game }) {
   const mast = game.mastery.stats.value[game.techniqueId];
   const aura = auraUi.training.value;
   const sign = SIGN_WORDS[techUi.variant.value];
+  const eyeId = eyeUi.id.value, eye = eyeId ? EYES[eyeId] : null;
   return (
     <aside class="status" aria-label="Status">
       <header>
@@ -34,6 +37,7 @@ export function Status({ game }: { game: Game }) {
         <div><dt>Sign</dt><dd>{sign}<small>{keyLabel('fullsign')} performs the full sign</small></dd></div>
         <div><dt>View</dt><dd>{CAMERA_LABEL[hud.camera.value]}<small>{keyLabel('camera')} changes it</small></dd></div>
         <div><dt>Resource</dt><dd>{kit.resource.name}</dd></div>
+        <div data-eye-line><dt>Eye</dt><dd>{eye ? <><span style={{ color: `#${eye.color.toString(16).padStart(6, '0')}` }}>{eye.jp}</span> {eye.name}<small>{eye.rule}</small></> : 'None installed'}</dd></div>
       </dl>
       {MASTERY_CONFIG.showNumbers && (
         <div class="mastery">

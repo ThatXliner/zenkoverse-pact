@@ -505,6 +505,7 @@ export function buildCompound(assets: Assets, physics: Physics, scene: THREE.Sce
   for (const [x, z] of [[-4.6, H.z1 + 2.2], [4.6, H.z1 + 2.2]] as const) { stoneLantern(x, z); point(PALETTE.lantern, 7, 7, x, 1.7, z); }
   stoneLantern(R.x + 7.4, R.z + 5.2);
   zones.push({ id: 'courtyard', min: new THREE.Vector3(-HX, -2, -HZ), max: new THREE.Vector3(HX, 2.3, HZ), label: 'Courtyard' });
+  zones.push({ id: 'compound', min: new THREE.Vector3(-HX - 1, -2, -HZ - 1), max: new THREE.Vector3(HX + 1, 40, HZ + 1), label: 'The Academy', jp: '学舎', general: true, area: true });
 
   // ---------------------------------------------------------------- crane
   // A wooden hoist in the north-west corner for the Recoil crane drill.
@@ -697,8 +698,8 @@ export function buildCompound(assets: Assets, physics: Physics, scene: THREE.Sce
 
   const roofZone: Zone = { id: 'roof', min: new THREE.Vector3(-HX - 2, 2.3, -HZ - 2), max: new THREE.Vector3(HX + 2, 40, HZ + 2), label: 'Rooftops' };
   zones.push(roofZone);
-  const general = new Set<string>(['courtyard', 'roof', 'valley']);
-  zones.find((z) => z.id === 'valley')!.general = true;
+  const general = new Set<string>(['courtyard', 'roof', 'valley', 'compound']);
+  Object.assign(zones.find((z) => z.id === 'valley')!, { general: true, area: true, jp: '谷' });
   return {
     group: g, backdrop, zones, footprints, plaques, craneHook: hook, occluders, onRoof,
     pond: { center: P.center, radius: P.radius, surfaceY: P.surfaceY },

@@ -218,6 +218,20 @@ export class Regions {
     return h;
   }
 
+  // The stage of the journey `p` stands in: the smallest `area` zone round
+  // it, so the Academy wins over the valley it sits in.
+  areaAt(p: THREE.Vector3): Zone | null {
+    let best: Zone | null = null, size = Infinity;
+    const consider = (z: Zone) => {
+      if (!z.area || !inside(z, p)) return;
+      const s = (z.max.x - z.min.x) * (z.max.z - z.min.z);
+      if (s < size) { best = z; size = s; }
+    };
+    if (this.isStanding('home')) this.home.zones.forEach(consider);
+    for (const s of this.standing()) if (s.def.id !== 'home') s.zones.forEach(consider);
+    return best;
+  }
+
   indoorsAt(p: THREE.Vector3): number {
     const s = this.holding(p);
     if (s) return s.content!.indoorsAt?.(this.local(s, p)) ?? 0;

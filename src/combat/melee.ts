@@ -6,6 +6,7 @@ import type { Enemy } from './enemies';
 import { MOVES } from './moves';
 import { hasArea } from './field';
 import { damageProp } from '../techniques/kits/shared';
+import type { CueName } from '../audio/cues';
 
 // Bare hands: what everyone can do without a Technique. R throws a short
 // combo, a jab, a cross and a hook; X draws part of the aura into one fist
@@ -75,6 +76,14 @@ export const MELEE = {
 export const meleeUi = {
   // When an aura strike was refused for want of aura (Date.now()).
   denied: signal(0),
+};
+
+// Each blow's sound as it is thrown, and as it lands on a body (src/audio/cues.ts).
+const SOUND: Record<BlowDef['name'], { swing: CueName; hit: CueName }> = {
+  jab: { swing: 'melee.jab', hit: 'melee.jab.hit' },
+  cross: { swing: 'melee.cross', hit: 'melee.cross.hit' },
+  hook: { swing: 'melee.hook', hit: 'melee.hook.hit' },
+  strike: { swing: 'melee.gather', hit: 'melee.strike' },
 };
 
 interface Blow { def: BlowDef; index: number; t: number; landed: boolean; lock: Enemy | null; dir: THREE.Vector3; sparkT: number }
@@ -202,13 +211,13 @@ export class Melee {
     g.hands.play(def.move, 1, () => undefined, (k) => g.cam.kick(k), false);
     g.avatar.perform(def.move, 1);
     g.net?.blow(index, dir);
+    g.audio.play(SOUND[def.name].swing, { pitch: 0.97 + Math.random() * 0.06 });
     if (def.weight === 'aura') {
-      g.audio.play('melee.gather');
       // The fist lights: a star on it and the aura's light round it, until the blow.
       g.vfx.glint(this.fist(def.hand), 0.45, def.move.impactAt + 0.05, () => this.fist(def.hand));
       g.vfx.flash(this.fist(def.hand), g.aura.colorOf(null), 1.6, def.move.impactAt, 3.5);
       for (const e of g.encounters.enemies) if (e.position.distanceTo(me) < 4.5) e.threatened();
-    } else g.audio.play('melee.swing', { pitch: def.weight === 'heavy' ? 0.8 : index === 0 ? 1.12 : 1 });
+    }
   }
 
   private advance(dt: number): void {
@@ -261,13 +270,14 @@ export class Melee {
       dealt = g.combat.hitEnemy(target, amount, {
         from: me, knock: def.knock, lift: def.lift, kind: 'kinetic', melee: def.weight, stop: def.stop,
         heavy: drew, pierce: drew, poise: drew ? MELEE.aura.poise : 0, word: drew ? 'DON' : undefined, color: drew ? color : undefined,
+        sound: drew ? undefined : SOUND[def.name].hit,
       });
       if (drew && target.alive && target.def.ai !== 'rival') target.guardBroken = Math.max(target.guardBroken, MELEE.aura.guard);
       g.vfx.burst(contact, def.weight === 'light' ? 4 : 8, 'spark', def.weight === 'light' ? 2.5 : 4, drew ? color : 0xfff0d0, b.dir);
       // The blow's star where it lands, as a panel inks a contact.
       if (!drew) g.vfx.ring(contact, 0xffffff, 0.05, def.weight === 'light' ? 0.45 : 0.8, def.weight === 'light' ? 0.1 : 0.16, b.dir, 1);
       if (def.weight === 'heavy') g.cam.shake(0.16);
-    }
+    } else if (!drew) g.audio.play('melee.whiff', { pitch: def.weight === 'heavy' ? 0.85 : 1 });
     this.shoveProps(b, drew);
     // The fist's path: an ink smear from the shoulder out past the reach.
     const shoulder = me.clone().add(new THREE.Vector3(0, 1.4, 0)).addScaledVector(new THREE.Vector3(-b.dir.z, 0, b.dir.x), def.hand === 'r' ? 0.2 : -0.2);

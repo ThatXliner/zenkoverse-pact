@@ -24,7 +24,7 @@ const INK = 0x17110c;
 const WET_SECONDS = 5;
 // How much of a slide's speed the floor takes each second, by what it is.
 // Loose dust and water stop it; polished boards and ice barely touch it.
-const DRAG: Record<Surface, number> = { ice: 0.03, wet: 0.12, wood: 0.18, tile: 0.22, stone: 0.26, grass: 0.9, gravel: 2.4, water: 4 };
+const DRAG: Record<Surface, number> = { ice: 0.03, wet: 0.12, wood: 0.18, tile: 0.22, stone: 0.26, grass: 0.9, gravel: 2.4, sand: 2.4, water: 4 };
 // A held Ability lives while its key is down; this is how long it outlasts the last frame of it.
 const HOLD_GRACE = 0.12;
 // A slide not held runs this long at most: there are no brakes, only Open
@@ -282,7 +282,7 @@ function soleMarks(g: Game, s: Marks, dt: number): void {
   else if (s.mark <= 0) {
     for (let k = 0; k < 2; k++) g.vfx.trail([...s.feet.map((f) => f[k]!), feet[k]!], INK, 0.13, 1.4);
     const surface = surfaceAt(p.position, p.surface);
-    if (surface === 'gravel' || surface === 'grass') g.vfx.burst(p.position.clone().add(new THREE.Vector3(0, 0.1, 0)), 1, 'debris', 2, undefined, dir.clone().negate());
+    if (surface === 'gravel' || surface === 'sand' || surface === 'grass') g.vfx.burst(p.position.clone().add(new THREE.Vector3(0, 0.1, 0)), 1, 'debris', 2, undefined, dir.clone().negate());
     s.feet = [s.feet.at(-1)!, feet];
     s.mark = 0.05;
   }

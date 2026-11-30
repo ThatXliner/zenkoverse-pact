@@ -37,7 +37,7 @@ import { KITS } from '../techniques/techniques';
 import { BOSS_ULTIMATES } from '../combat/ultimates';
 import { cutsceneTiming, type CutsceneLog } from '../cutscene/cutscene';
 import type { AudioView } from '../audio/audio';
-import { CUES, isCue } from '../audio/cues';
+import { CUES, isCue, type Cue } from '../audio/cues';
 import type { EyeId } from '../eyes/registry';
 import { eyeUi } from '../eyes/ui';
 import { meleeUi, type BlowLog } from '../combat/melee';
@@ -140,7 +140,9 @@ export interface DebugApi {
   audioClear(): void;
   // Every cue's name, and one cue rendered offline and measured.
   audioCues(): string[];
-  audioRender(name: string): Promise<{ peak: number; rms: number; seconds: number; missing: string[] } | null>;
+  audioRender(name: string): Promise<{ peak: number; rms: number; master: number; seconds: number; missing: string[]; takes: string[] } | null>;
+  // A cue's shape: whether it is held, sent online, and the recordings each recorded layer picks from.
+  audioCue(name: string): { loop: boolean; net: boolean; recorded: string[][]; synths: number } | null;
 }
 
 export interface WardView {
@@ -336,6 +338,11 @@ export function installDebug(game: Game): void {
     audioClear() { game.audio.log.length = 0; },
     audioCues() { return Object.keys(CUES); },
     audioRender(name) { return isCue(name) && game.audio.unlocked ? game.audio.render(name) : Promise.resolve(null); },
+    audioCue(name) {
+      if (!isCue(name)) return null;
+      const c: Cue = CUES[name];
+      return { loop: !!c.loop, net: !!c.net, recorded: c.layers.flatMap((l) => ('s' in l ? [[...l.s]] : [])), synths: c.layers.filter((l) => 'syn' in l).length };
+    },
     auraReady() { if (!game.aura.field.open) game.aura.field.reset(); },
     melee() {
       const m = game.melee, f = game.aura.field;

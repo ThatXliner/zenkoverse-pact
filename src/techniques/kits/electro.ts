@@ -641,7 +641,8 @@ function channelFor(ctx: AbilityContext, dt: number): void {
   ch.line = line;
   ch.frames++;
   g.vfx.current(g.avatar.model, line.pts, COLOR, WIDTH * (1 + 0.15 * line.metal.length), THREE.MathUtils.clamp(t.resource / LOW, 0.2, 1), KEEP, line.start);
-  g.audio.play('electro.current', { at: line.start });
+  // The arc held, louder for a full Charge, a little higher for a longer line.
+  g.audio.hold('electro.current', { at: line.start, gain: THREE.MathUtils.clamp(0.55 + t.resource / 120, 0.55, 1), pitch: 0.95 + Math.min(0.15, line.length * 0.01) });
   if (g.cam.isFirst) g.hands.pulse(0.25 + Math.random() * 0.25);
   // Paid by the second: a flat draw, and more for the air it crosses.
   const rate = (DRAIN + DRAIN_PER_METRE * Math.max(0, line.air - FREE_AIR)) * (1 - g.mastery.get('electro', 'efficiency') * 0.3);
@@ -703,6 +704,7 @@ function end(g: Game): void {
   const ch = channel;
   channel = null;
   g.vfx.current(g.avatar.model, [], COLOR, 0, 0, 0);
+  g.audio.release('electro.current');
   if (!ch) return;
   electroState.endedAt = g.clock.time;
   if (g.techniques.resource > 0.05) return;

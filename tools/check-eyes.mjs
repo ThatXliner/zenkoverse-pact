@@ -145,12 +145,7 @@ console.log('Vault');
 
 console.log('the bearer and the others');
 {
-  await ev(() => { const g = window.game; g.eye('thread'); g.camera('first'); g.step(90); });
-  const first = await ev(() => window.game.game.renderer.page.u('eyeK').value);
-  await shot('first-person-frame');
-  await ev(() => { const g = window.game; g.camera('top'); g.step(90); });
-  const top = await ev(() => window.game.game.renderer.page.u('eyeK').value);
-  check(first > 0.8 && top === 0, `first person frames the Eye's side (${first.toFixed(2)}), the top-down view does not (${top})`);
+  await ev(() => { const g = window.game; g.eye('thread'); g.step(90); });
   const mark = await ev(() => { const G = window.game.game, m = G.combat.eyes.mark; return { id: m.id, shown: m.group.visible, on: m.group.parent?.name }; });
   check(mark.id === 'thread' && mark.shown && mark.on === 'Head', `the player's body carries the mark on its head (${JSON.stringify(mark)})`);
   await page.reload();

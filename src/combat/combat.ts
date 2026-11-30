@@ -203,7 +203,7 @@ export class Combat {
   }
 
   update(dt: number): void {
-    this.eyes.update(dt, this.game.clock.raw);
+    this.eyes.update(dt);
     this.invuln = Math.max(0, this.invuln - dt);
     if (!this.game.net) this.regen(dt);
     const cam = this.game.renderer.camera;

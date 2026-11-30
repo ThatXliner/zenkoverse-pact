@@ -154,8 +154,13 @@ export class Audio {
     glue.threshold.value = -16; glue.knee.value = 8; glue.ratio.value = 3; glue.attack.value = 0.012; glue.release.value = 0.28;
     const limiter = ctx.createDynamicsCompressor();
     limiter.threshold.value = -6; limiter.knee.value = 0; limiter.ratio.value = 20; limiter.attack.value = 0.001; limiter.release.value = 0.12;
-    this.master.connect(glue).connect(limiter).connect(ctx.destination);
-    this.out = limiter;
+    // The compressors add their own make-up gain, and a fast transient gets
+    // through the limiter's attack: a decibel of headroom keeps the peaks of a
+    // Maximum Output over a fight under 0 dBFS (check:audio measures them).
+    const trim = ctx.createGain();
+    trim.gain.value = 0.89;
+    this.master.connect(glue).connect(limiter).connect(trim).connect(ctx.destination);
+    this.out = trim;
 
     this.musicBus = ctx.createGain();
     this.duckMusic = ctx.createGain();

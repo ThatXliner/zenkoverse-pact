@@ -32,7 +32,7 @@ export interface AmbienceView {
 
 // Levels on top of the files' common loudness (-24 LUFS, tools/score.mjs):
 // a bed sits some 6 dB under the score, and a room tone is quieter than a street.
-const TRIM: Record<BedId, number> = { yard: 0.45, hall: 0.22, valley: 0.42, pass: 0.48, outskirts: 0.42, city: 0.52 };
+const TRIM: Record<BedId, number> = { yard: 0.45, hall: 0.22, valley: 0.42, pass: 0.34, outskirts: 0.42, city: 0.52 };
 const OUTDOORS: Record<BedId, boolean> = { yard: true, hall: false, valley: true, pass: true, outskirts: true, city: true };
 // Seconds a silent bed stays decoded before it is let go.
 const RELEASE_AFTER = 20;

@@ -120,10 +120,11 @@ void main() {
   float pressure = smoothstep( 0.15, 0.85, mnoise( q / 46.0 ) * 0.7 + mnoise( q / 13.0 ) * 0.3 );
   // Heavier toward the camera, and heavier the deeper the break behind the
   // edge, so a figure against the floor outweighs a step in it; a silhouette
-  // keeps its weight however far it is.
-  float near = clamp( 7.5 / z, mix( 0.65, 0.8, full ), 1.8 );
+  // keeps its weight however far it is. A fine pen: an outline is only a
+  // little heavier than a crease, and a close-up thickens it only a little.
+  float near = clamp( 7.5 / z, mix( 0.65, 0.8, full ), 1.3 );
   float deep = smoothstep( silhouette * 2.0, silhouette * 7.0, e.x );
-  float width = mix( 0.95, 1.75 + 0.45 * deep, full ) * near * ( 0.5 + 0.8 * pressure );
+  float width = mix( 0.9, 1.15 + 0.35 * deep, full ) * near * ( 0.5 + 0.8 * pressure );
   vec2 n = normalize( e.yz + 1e-6 );
   float angle = fract( atan( n.y, n.x ) / 3.14159265 + 1.0 );
   gl_FragColor = vec4( strength, width / 6.0, angle, pressure );

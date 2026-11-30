@@ -357,6 +357,7 @@ function drawIn(ctx: AbilityContext, dt: number): void {
     g.vfx.steam(p.mesh.position, 0.2, 2, 0.6, 0.5);
     g.audio.play('heat.drain', { at: p.mesh.position });
     g.drills.notify(p, 'absorbed');
+    g.tutorial.notify('absorbed');
   }
   for (let i = fires.length - 1; i >= 0; i--) {
     const f = fires[i]!;

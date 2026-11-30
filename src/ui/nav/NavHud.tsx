@@ -27,10 +27,12 @@ export function NavHud() {
 
 function TopCenter({ view }: { view: NavView }) {
   const zone = hud.zone.value;
+  // A stage lettered large across the page is not said again under the compass.
+  const named = hud.place.value?.id === zone?.id;
   return (
     <div class="top-center">
       <Compass view={view} />
-      {zone && <div class="zone-line" key={zone.id}><span class="jp">{zone.jp ?? ZONE_JP[zone.id] ?? ''}</span><span class="en">{zone.label}</span></div>}
+      {zone && !named && <div class="zone-line" key={zone.id}><span class="jp">{zone.jp ?? ZONE_JP[zone.id] ?? ''}</span><span class="en">{zone.label}</span></div>}
     </div>
   );
 }

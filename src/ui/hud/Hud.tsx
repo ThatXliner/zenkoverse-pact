@@ -45,10 +45,11 @@ export function Hud({ game }: { game: Game }) {
   const view = hud.camera.value;
   const third = view !== 'first';
   const blind = blinkUi.blind.value;
+  const place = hud.place.value;
   const root = useRef<HTMLDivElement>(null);
   useBottomBand(root, cut);
   return (
-    <div ref={root} class={`hud ${cine ? 'letterbox' : ''} ${boss && !cut ? 'has-boss' : ''}`} style={{ '--c': c } as never}>
+    <div ref={root} class={`hud ${cine ? 'letterbox' : ''} ${boss && !cut ? 'has-boss' : ''} ${hud.arriving.value ? 'arriving' : ''}`} style={{ '--c': c } as never}>
       <div class={`damage ${flash ? 'hit' : ''}`} />
       {blind > 0 && !cine && <div style={{ position: 'absolute', inset: 0, background: '#000', opacity: Math.min(1, blind / 1.5) }} />}
       {!cut && view !== 'top' && <div class={`reticle ${techUi.cooldowns.value.primary > 0 ? 'hot' : ''} ${third ? 'third' : ''}`} />}
@@ -62,6 +63,7 @@ export function Hud({ game }: { game: Game }) {
       <ClashLayer game={game} />
       {boss && !cut && <div class="boss" style={{ '--c': hex(boss.color) } as never}><span class="n">{boss.name}</span><div class="track"><i style={{ width: `${boss.frac * 100}%` }} /></div></div>}
       {prompt && !cut && <div class="prompt"><kbd>{keyLabel('interact')}</kbd><span>{prompt.text}</span></div>}
+      {place && !cut && <div class="place-title" key={place.n} aria-live="polite"><span class="jp">{place.jp}</span><i class="rule" /><span class="en">{place.label}</span></div>}
       {ban && !cine && <div class="banner" key={ban.id}><div class="big jp">{ban.big}</div><div class="small">{ban.small}</div></div>}
       {title && <CutTitle key={title.id} title={title} />}
       {cine && <div class="skip">{keyLabel('jump').toUpperCase()} · SKIP</div>}

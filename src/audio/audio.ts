@@ -9,21 +9,33 @@ import { blinkUi } from '../techniques/kits/blink';
 import { CUES, isCue, type Cue, type CueName, type Layer } from './cues';
 import { SYNTHS, makeNoise, type Noise, type Voice } from './synth';
 import { Library } from './library';
-import { Ambience, put, type AmbienceView, type MusicMode } from './ambience';
+import { Ambience, type AmbienceView } from './ambience';
+import { Score, type ScoreView, type Slot } from './score';
+import { bedWeights, emptyWeights, PLACE_OF, PLACES, BEDS, type Place } from './places';
+import { Tap } from './tap';
+import { put } from './param';
+import { clashUi } from '../combat/clash';
 import { STEP_CUE, type Surface } from './surfaces';
 
 // The mixer. Nothing exists until the first click or key (browsers refuse to
 // play before one, and the game should not try): then the context, the buses,
-// the room reverbs and the ambience start, and the recordings begin to load.
+// the room reverbs, the score and the ambience start, and the recordings
+// begin to load. Nothing the boot waits on is audio.
 //
-//   master ── music  (settings.music):  the score
-//          ── world  (settings.effects): cues, both reverbs, and the ambience bed
-//                                      (also under settings.ambience)
-//          ── ui     (settings.effects): menus, toasts, the Workshop
+//   master (settings.volume) -> glue compressor -> limiter -> speakers
+//     music  (settings.music):    the score (score.ts)
+//     world  (settings.effects):  cues, dry and through the reverb send  } through the
+//     bed    (settings.ambience): the place beds and the water            } muffle filter
+//     ui     (settings.effects):  menus, toasts, the Workshop
 //
-// Cues placed in the world (`at`) go through a panner; the listener is the
-// player's head, facing where the camera faces, so a sound to your left is on
-// your left in every view. The bed and the score duck under big moments.
+// The reverb send (a cue's `wet`) feeds one room per kind of space, each
+// weighted by how much the listener is in it: the hall, the walled yard, the
+// city street, and the open air of the valley and the road beyond. Cues
+// placed in the world (`at`) go through a panner, HRTF when the sound is
+// near (it places it best) and equal-power past that; the listener is the
+// player's head, facing where the camera faces, so a sound to your left is
+// on your left in every view. The bed and the score duck under big moments,
+// a cutscene holds them down, and the tab going away suspends everything.
 
 export interface PlayOptions {
   // Where in the world; omitted, the sound is the player's own (or the UI's).
@@ -51,10 +63,18 @@ export interface AudioView {
   unlocked: boolean;
   gestureAt: number | null;
   state: string;
+  // The audio clock, in seconds (the tap's levels and the score's changes are on it).
+  time: number;
   library: { loaded: number; total: number; failed: number };
   volumes: { master: number; music: number; effects: number; ambience: number };
   muffle: number;
   ambience: AmbienceView | null;
+  score: ScoreView | null;
+  // The place the score follows, and the slot it wants now.
+  place: Place;
+  want: Slot;
+  // The reverb rooms' send levels.
+  rooms: Record<Room, number>;
   // The stream and the falls as heard where the listener stands.
   heard: { stream: number; falls: number } | null;
   log: SoundEvent[];
@@ -62,10 +82,19 @@ export interface AudioView {
 
 const LOG_MAX = 600;
 const GESTURES = ['pointerdown', 'mousedown', 'keydown', 'touchend'] as const;
+// Placed cues nearer than this (metres) use HRTF.
+const HRTF_RANGE = 14;
+// Seconds the fight music holds after the last enemy falls.
+const FIGHT_LINGER = 2.5;
+
+type Room = 'hall' | 'yard' | 'street' | 'open';
+// Each room's impulse: seconds, how fast it decays, the pre-delay.
+const ROOMS: Record<Room, [number, number, number]> = { hall: [1.9, 2.6, 0.012], yard: [0.9, 4.5, 0.035], street: [1.4, 3.4, 0.022], open: [2.6, 5.5, 0.07] };
 
 export class Audio {
   private ctx: AudioContext | null = null;
   private master!: GainNode;
+  private out!: AudioNode;
   private musicBus!: GainNode;
   private bedBus!: GainNode;
   private worldBus!: GainNode;
@@ -75,17 +104,21 @@ export class Audio {
   private muffleFilter!: BiquadFilterNode;
   private dry!: GainNode;
   private send!: GainNode;
-  private hallVerb!: GainNode;
-  private yardVerb!: GainNode;
+  private rooms: Record<Room, GainNode> | null = null;
   private noise!: Record<Noise, AudioBuffer>;
   private ambience: Ambience | null = null;
+  private score: Score | null = null;
+  private tapping: Promise<Tap> | null = null;
+  private place: Place = 'compound';
+  private want: Slot = 'title';
+  private fightUntil = 0;
+  private readonly target = emptyWeights();
   private readonly library = new Library(import.meta.env.BASE_URL);
   private last = new Map<string, number>();
   private steps = new WeakMap<object, number>();
   private heartAt = 0;
   private muffle = 0;
   private room = 0;
-  private field = 0;
   private readonly streamAt = new THREE.Vector3();
   private gestureAt: number | null = null;
   private hum: { gain: GainNode; tone: ConstantSourceNode; filter: BiquadFilterNode; level: number; stop: () => void } | null = null;
@@ -102,6 +135,7 @@ export class Audio {
     for (const e of GESTURES) window.addEventListener(e, onGesture, true);
     document.addEventListener('visibilitychange', () => {
       if (!this.ctx) return;
+      this.score?.suspend(document.hidden);
       if (document.hidden) void this.ctx.suspend(); else void this.ctx.resume();
     });
   }
@@ -113,42 +147,55 @@ export class Audio {
     this.ctx = ctx;
     this.noise = makeNoise(ctx);
     this.master = ctx.createGain();
-    // A gentle limiter on the master, so a Maximum Output on top of a fight never clips.
+    // Glue first (a gentle compressor that sits the music, the bed and the
+    // cues together), then a hard limiter, so a Maximum Output on top of a
+    // fight never clips.
+    const glue = ctx.createDynamicsCompressor();
+    glue.threshold.value = -16; glue.knee.value = 8; glue.ratio.value = 3; glue.attack.value = 0.012; glue.release.value = 0.28;
     const limiter = ctx.createDynamicsCompressor();
-    limiter.threshold.value = -10; limiter.knee.value = 8; limiter.ratio.value = 6; limiter.attack.value = 0.003; limiter.release.value = 0.25;
-    this.master.connect(limiter).connect(ctx.destination);
+    limiter.threshold.value = -6; limiter.knee.value = 0; limiter.ratio.value = 20; limiter.attack.value = 0.001; limiter.release.value = 0.12;
+    // The compressors add their own make-up gain, and a fast transient gets
+    // through the limiter's attack: a decibel of headroom keeps the peaks of a
+    // Maximum Output over a fight under 0 dBFS (check:audio measures them).
+    const trim = ctx.createGain();
+    trim.gain.value = 0.89;
+    this.master.connect(glue).connect(limiter).connect(trim).connect(ctx.destination);
+    this.out = trim;
 
     this.musicBus = ctx.createGain();
     this.duckMusic = ctx.createGain();
     this.duckMusic.connect(this.musicBus).connect(this.master);
 
-    this.worldBus = ctx.createGain();
     this.muffleFilter = ctx.createBiquadFilter();
     this.muffleFilter.type = 'lowpass';
     this.muffleFilter.frequency.value = 20000;
-    this.muffleFilter.connect(this.worldBus).connect(this.master);
+    this.muffleFilter.connect(this.master);
+    this.worldBus = ctx.createGain();
+    this.worldBus.connect(this.muffleFilter);
     this.uiBus = ctx.createGain();
     this.uiBus.connect(this.master);
 
     this.dry = ctx.createGain();
-    this.dry.connect(this.muffleFilter);
+    this.dry.connect(this.worldBus);
     this.duckBed = ctx.createGain();
     this.bedBus = ctx.createGain();
     this.duckBed.connect(this.bedBus).connect(this.muffleFilter);
 
-    // Two rooms: the hall (long, wooden) and the walled yard (short slap off the walls).
+    // The send: one convolution room per kind of space, faded in as the listener enters it.
     this.send = ctx.createGain();
-    this.hallVerb = ctx.createGain();
-    this.yardVerb = ctx.createGain();
-    this.hallVerb.gain.value = 0;
-    this.yardVerb.gain.value = 0.35;
-    for (const [out, secs, decay, pre] of [[this.hallVerb, 1.9, 2.6, 0.012], [this.yardVerb, 0.9, 4.5, 0.035]] as const) {
+    const rooms = {} as Record<Room, GainNode>;
+    for (const [room, [secs, decay, pre]] of Object.entries(ROOMS) as [Room, [number, number, number]][]) {
       const c = ctx.createConvolver();
       c.buffer = impulse(ctx, secs, decay, pre);
-      this.send.connect(c).connect(out).connect(this.muffleFilter);
+      const g = ctx.createGain();
+      g.gain.value = 0;
+      this.send.connect(c).connect(g).connect(this.worldBus);
+      rooms[room] = g;
     }
+    this.rooms = rooms;
 
-    this.ambience = new Ambience(ctx, this.duckBed, this.duckMusic, (k) => this.noise[k], this.library);
+    this.ambience = new Ambience(ctx, this.duckBed, (k) => this.noise[k], this.library, import.meta.env.BASE_URL);
+    this.score = new Score(ctx, this.duckMusic, (k) => this.noise[k], import.meta.env.BASE_URL);
     this.library.load(ctx);
     this.applyVolumes();
     effect(() => { void settings.value; this.applyVolumes(); });
@@ -175,7 +222,7 @@ export class Audio {
     const out = ctx.createGain();
     out.gain.value = gain;
     let tail: AudioNode = out;
-    if (opts.at) tail = tail.connect(this.panner(opts.at));
+    if (opts.at) tail = tail.connect(this.panner(ctx, opts.at));
     if (cue.bus === 'ui') tail.connect(this.uiBus);
     else {
       tail.connect(this.dry);
@@ -247,18 +294,28 @@ export class Audio {
 
     const indoors = inWorld ? g.world.indoorsAt(g.player.position) : 0;
     const outdoors = inWorld ? g.world.openAt(g.player.position) : 0;
+    if (inWorld) bedWeights(g.player.position.x, g.player.position.z, indoors, outdoors, this.target);
+    // Off the world (the title) the yard is heard faintly under the title's music.
+    else { for (const k of BEDS) this.target[k] = 0; this.target.yard = 0.4; }
     this.room += (indoors - this.room) * Math.min(1, raw * 3);
-    this.field += (outdoors - this.field) * Math.min(1, raw * 1.5);
-    put(this.hallVerb.gain, this.room * 0.9);
-    // The walls' slap thins out as you leave them behind.
-    put(this.yardVerb.gain, (1 - this.room) * 0.35 * (1 - this.field * 0.8));
+    // The rooms follow the beds' weights as heard, so a reverb crossfades with its place.
+    const w = this.ambience.weights, rooms = this.rooms!;
+    put(rooms.hall.gain, this.room * 0.9);
+    put(rooms.yard.gain, w.yard * (1 - this.room) * 0.35);
+    put(rooms.street.gain, w.city * 0.4);
+    put(rooms.open.gain, (w.valley + w.pass + w.outskirts) * 0.16);
     // The stream's voice at the nearest running water: the valley's stream, or a creek out on the pass.
     g.world.waterNear(pos.x, pos.z, this.streamAt, STREAM, WATER_Y);
 
-    const enemies = g.encounters.enemies.some((e) => e.alive && e.def.ai !== 'dummy');
     const clash = g.aura.clash.active;
-    const mode: MusicMode = !inWorld ? 'title' : clash ? 'clash' : enemies || st === 'rooftop' ? 'fight' : 'calm';
-    this.ambience.update(raw, indoors, mode, mode === 'clash' ? 1 : mode === 'fight' ? 0.75 : 0, g.cutscenes.active ? 1 : 0, outdoors, this.streamAt);
+    const cutscene = g.cutscenes.active ? 1 : 0;
+    this.want = this.chooseSlot(inWorld, st, clash, t);
+    const round = clash ? clashUi.peek() : null;
+    const menu = st === 'paused' || st === 'workshop';
+    // Under a cutscene the score sits at Nacre's voice-over level; a menu dims and muffles it.
+    const duck = (cutscene ? 0.45 : 1) * (menu ? 0.7 : 1) * (st === 'defeat' ? 0.5 : 1);
+    this.score!.update(this.want, duck, menu ? 0.45 : 0, round ? { round: round.round, rounds: round.rounds } : null);
+    this.ambience.update(raw, this.target, indoors, Math.max(cutscene, clash ? 0.6 : 0), this.streamAt);
 
     // The aura field hums while it is open; the voice exists only then.
     const f = g.aura.field;
@@ -292,13 +349,41 @@ export class Audio {
     }
   }
 
+  // The score's slot: the title off the world; a clash; a fight while one
+  // lasts and a moment after; otherwise the place, which changes only once
+  // another place clearly holds the listener (no flapping on a border).
+  private chooseSlot(inWorld: boolean, st: string, clash: boolean, now: number): Slot {
+    if (!inWorld) return 'title';
+    const sums = Object.fromEntries(PLACES.map((p) => [p, 0])) as Record<Place, number>;
+    for (const k of BEDS) sums[PLACE_OF[k]] += this.target[k];
+    let best: Place = this.place, top = 0;
+    for (const p of PLACES) if (sums[p] > top) { top = sums[p]; best = p; }
+    if (best !== this.place && (sums[this.place] < 0.4 || top > 0.65)) this.place = best;
+    if (clash) return 'clash';
+    const fighting = st === 'rooftop' || this.game.encounters.enemies.some((e) => e.alive && e.def.ai !== 'dummy');
+    if (fighting) this.fightUntil = now + FIGHT_LINGER;
+    if (now < this.fightUntil && st !== 'defeat') return 'fight';
+    return this.place;
+  }
+
+  // The listening post the audition and the checks read (made once, on first ask).
+  tap(): Promise<Tap> {
+    if (!this.ctx) return Promise.reject(new Error('audio is not unlocked'));
+    this.tapping ??= Tap.open(this.ctx, this.out, this.musicBus, this.bedBus);
+    return this.tapping;
+  }
+
   view(): AudioView {
     const s = settings.value;
+    const r = (x: number) => Math.round(x * 1000) / 1000;
+    const rooms = this.rooms;
     return {
-      unlocked: this.unlocked, gestureAt: this.gestureAt, state: this.ctx?.state ?? 'none',
+      unlocked: this.unlocked, gestureAt: this.gestureAt, state: this.ctx?.state ?? 'none', time: this.ctx?.currentTime ?? 0,
       library: { loaded: this.library.loaded, total: this.library.total, failed: this.library.failed },
       volumes: { master: s.volume, music: s.music, effects: s.effects, ambience: s.ambience }, muffle: this.muffle,
-      ambience: this.ambience?.view() ?? null, log: this.log.map((e) => ({ ...e })),
+      ambience: this.ambience?.view() ?? null, score: this.score?.view() ?? null, place: this.place, want: this.want,
+      rooms: rooms ? { hall: r(rooms.hall.gain.value), yard: r(rooms.yard.gain.value), street: r(rooms.street.gain.value), open: r(rooms.open.gain.value) } : { hall: 0, yard: 0, street: 0, open: 0 },
+      log: this.log.map((e) => ({ ...e })),
       heard: this.ambience && this.ctx ? this.ambience.heard({ x: this.ctx.listener.positionX?.value ?? 0, y: this.ctx.listener.positionY?.value ?? 0, z: this.ctx.listener.positionZ?.value ?? 0 }) : null,
     };
   }
@@ -366,9 +451,11 @@ export class Audio {
     this.bedBus.gain.setTargetAtTime(s.ambience * s.ambience, t, 0.03);
   }
 
-  private panner(at: THREE.Vector3): PannerNode {
-    const p = this.ctx!.createPanner();
-    p.panningModel = 'equalpower';
+  private panner(ctx: AudioContext, at: THREE.Vector3): PannerNode {
+    const p = ctx.createPanner();
+    const L = ctx.listener;
+    const near = L.positionX ? Math.hypot(at.x - L.positionX.value, at.y - L.positionY.value, at.z - L.positionZ.value) < HRTF_RANGE : false;
+    p.panningModel = near ? 'HRTF' : 'equalpower';
     p.distanceModel = 'inverse';
     p.refDistance = 3;
     p.rolloffFactor = 1.1;

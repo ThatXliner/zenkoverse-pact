@@ -38,11 +38,22 @@ const server = createServer(async (req, res) => {
   if (!s) return res.writeHead(404).end('not found');
 
   const hashed = path.startsWith(join(root, 'assets')) && /-[\w-]{8,}\.\w+$/.test(path);
-  res.writeHead(200, {
+  const head = {
     'content-type': TYPES[extname(path)] ?? 'application/octet-stream',
-    'content-length': s.size,
     'cache-control': hashed ? 'public, max-age=31536000, immutable' : 'no-cache',
-  });
+    'accept-ranges': 'bytes',
+  };
+  // One byte range (the music streams through <audio>, which seeks by range).
+  const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
+  if (range && (range[1] || range[2])) {
+    const start = range[1] ? Number(range[1]) : Math.max(0, s.size - Number(range[2]));
+    const end = range[1] && range[2] ? Math.min(Number(range[2]), s.size - 1) : s.size - 1;
+    if (start > end || start >= s.size) return res.writeHead(416, { 'content-range': `bytes */${s.size}` }).end();
+    res.writeHead(206, { ...head, 'content-length': end - start + 1, 'content-range': `bytes ${start}-${end}/${s.size}` });
+    if (req.method === 'HEAD') return res.end();
+    return createReadStream(path, { start, end }).pipe(res);
+  }
+  res.writeHead(200, { ...head, 'content-length': s.size });
   if (req.method === 'HEAD') return res.end();
   createReadStream(path).pipe(res);
 });

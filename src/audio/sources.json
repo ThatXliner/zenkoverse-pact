@@ -1,0 +1,124 @@
+{
+  "music": {
+    "title": {
+      "title": "Senbazuru", "author": "Kevin MacLeod", "license": "CC BY 4.0",
+      "page": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100821",
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Senbazuru.mp3",
+      "sha256": "354a4ed1a0f908a916096bdf59e61532437c2e6ab8df543ef7d8feb27dd2d4e7",
+      "use": "The title screen."
+    },
+    "compound": {
+      "title": "Ishikari Lore", "author": "Kevin MacLeod", "license": "CC BY 4.0",
+      "page": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100192",
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Ishikari%20Lore.mp3",
+      "sha256": "2ae7e32d371f839c507f44397473942a9fbaffcea4c1ac1f94331fdf70a2b581",
+      "use": "The compound and the hall."
+    },
+    "valley": {
+      "title": "Borealis", "author": "Scott Buckley", "license": "CC BY 4.0",
+      "page": "https://www.scottbuckley.com.au/library/borealis/",
+      "url": "https://www.scottbuckley.com.au/library/wp-content/uploads/2019/09/sb_borealis.mp3",
+      "sha256": "1057bd271315aaf4267b9c09ef18ac7609a6f701b6d2bff07f40d029adaa85ea",
+      "cut": [170, 240],
+      "use": "The valley outside the walls (the first part, faded out)."
+    },
+    "pass": {
+      "title": "Shadows and Dust", "author": "Scott Buckley", "license": "CC BY 4.0",
+      "page": "https://www.scottbuckley.com.au/library/shadows-and-dust/",
+      "url": "https://www.scottbuckley.com.au/library/wp-content/uploads/2023/11/ShadowsAndDust.mp3",
+      "sha256": "5ea11efb8df8df8c97f944973dee2203a7b44fa1dbc21026a80035d4619a4ae5",
+      "cut": [200, 265],
+      "use": "The pass road (the first part, faded out)."
+    },
+    "outskirts": {
+      "title": "Tears in Rain", "author": "Scott Buckley", "license": "CC BY 4.0",
+      "page": "https://www.scottbuckley.com.au/library/tears-in-rain/",
+      "url": "https://www.scottbuckley.com.au/library/wp-content/uploads/2019/07/sb_tearsinrain.mp3",
+      "sha256": "c56f817a5090e17a2def09e3623104a5474f144f81a595eb4ccae5f3ef9ab69f",
+      "cut": [180, 230],
+      "use": "The outskirts (the first part, faded out)."
+    },
+    "city": {
+      "title": "Origami", "author": "Scott Buckley", "license": "CC BY 4.0",
+      "page": "https://www.scottbuckley.com.au/library/origami/",
+      "url": "https://www.scottbuckley.com.au/library/wp-content/uploads/2025/10/Origami.mp3",
+      "sha256": "8b8edd81ee2110a62169b48e3233e1556c0f9de10003b21f41a28e5b4bcbfe14",
+      "use": "The city of Shinonome."
+    },
+    "fight": {
+      "title": "Blackmoor Ninjas (No Vocals)", "author": "Matthew Pablo", "license": "CC BY 3.0",
+      "page": "https://opengameart.org/content/blackmoor-ninjas-battle-theme",
+      "url": "https://opengameart.org/sites/default/files/Blackmoor%20Ninjas.zip",
+      "member": "Rockin Ninjas Theme/Blackmoor Ninjas (No Vocals).mp3",
+      "sha256": "2aea5450e430564c0cf3bfd8f0e1983d91455c560aea7dd891d27aa8c0a85922",
+      "use": "Fights, the ward and the rooftop trial."
+    },
+    "clash": {
+      "title": "Mountain Emperor", "author": "Kevin MacLeod", "license": "CC BY 4.0",
+      "page": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1700012",
+      "url": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Mountain%20Emperor.mp3",
+      "sha256": "5dd109bdeb8f206ec4ca276e47aa6b6b8ca96df4b5580e5e2f078f4a95a00f7b",
+      "use": "The Aura Clash; it opens up and swells with each exchange."
+    }
+  },
+  "beds": {
+    "yard": {
+      "title": "binaural-birds-06-05-2013.flac", "author": "dwareing", "license": "CC0 1.0",
+      "page": "https://freesound.org/people/dwareing/sounds/187769/",
+      "url": "https://cdn.freesound.org/previews/187/187769_2945960-hq.mp3",
+      "sha256": "bc780b1feea717e7dcfac2ae337d2f0aa265d48abb843dccc9bfbf2734f2f740",
+      "use": "The walled yard: evening birds in the trees."
+    },
+    "hall": {
+      "title": "House Room Tone", "author": "aleclubin", "license": "CC0 1.0",
+      "page": "https://freesound.org/people/aleclubin/sounds/641306/",
+      "url": "https://cdn.freesound.org/previews/641/641306_6970169-hq.mp3",
+      "sha256": "1ee9fff661e90f011ae15a30e93660b21df802ccb3ec23c648672246dbd0bfe5",
+      "use": "The hall's room tone."
+    },
+    "valley": {
+      "title": "Wheat in the Wind", "author": "bdvictor", "license": "CC0 1.0",
+      "page": "https://freesound.org/people/bdvictor/sounds/240914/",
+      "url": "https://cdn.freesound.org/previews/240/240914_793708-hq.mp3",
+      "sha256": "d4ad0967acb5c89e1dc1b27eeec3c0ccbdadf317ef22b6dc1dc41b119161cc95",
+      "use": "The valley meadow: wind through the grass."
+    },
+    "pass": {
+      "title": "Wind blowing in the bush on the top of Kitt Peak mountain", "author": "felix.blume", "license": "CC0 1.0",
+      "page": "https://freesound.org/people/felix.blume/sounds/135193/",
+      "url": "https://cdn.freesound.org/previews/135/135193_1661766-hq.mp3",
+      "sha256": "89ab6697662e41540a14c63d00322fa9cdf2d42ff0797d3782d836307506e0e7",
+      "use": "The mountain pass: high wind in the scrub."
+    },
+    "outskirts": {
+      "title": "Japan_Yukinoura_Bamboo_Forest_and_Road_.wav", "author": "RutgerMuller", "license": "CC0 1.0",
+      "page": "https://freesound.org/people/RutgerMuller/sounds/368823/",
+      "url": "https://cdn.freesound.org/previews/368/368823_179538-hq.mp3",
+      "sha256": "5d7a4001f72c53fff59fa057bf32f18e37b406d6a230553754968e19a6437b71",
+      "use": "The outskirts: bamboo and a country road."
+    },
+    "city": {
+      "title": "busy_tokyo_street_evening_rush_3waves_120.wav", "author": "markystar", "license": "CC0 1.0",
+      "page": "https://freesound.org/people/markystar/sounds/75271/",
+      "url": "https://cdn.freesound.org/previews/75/75271_384438-hq.mp3",
+      "sha256": "ad2c5ebb649a2daafabe5fe7de23f52e1262460a90d1dc810828e2e23c540b34",
+      "use": "The city: a Tokyo street at the evening rush."
+    },
+    "creek": {
+      "title": "Gentle Stream Natural Stream Sound", "author": "BurghRecords", "license": "CC0 1.0",
+      "page": "https://freesound.org/people/BurghRecords/sounds/446019/",
+      "url": "https://cdn.freesound.org/previews/446/446019_7241289-hq.mp3",
+      "sha256": "59a18db8c6fafbd3f3cec5c46bf5f878f5e55de76167a242119afcc4ac0f854e",
+      "mono": true,
+      "use": "The valley's stream and the pass's creek, placed at their nearest stretch."
+    },
+    "falls": {
+      "title": "Waterfall", "author": "nsmusic", "license": "CC0 1.0",
+      "page": "https://freesound.org/people/nsmusic/sounds/321886/",
+      "url": "https://cdn.freesound.org/previews/321/321886_252156-hq.mp3",
+      "sha256": "b1206a4f4907b316b25f842ed8b8630fde5db0c3fe614e7f6117c9153f442f44",
+      "mono": true,
+      "use": "The falls at the north cliff, placed where the water lands."
+    }
+  }
+}

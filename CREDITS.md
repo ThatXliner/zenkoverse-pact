@@ -14,6 +14,22 @@ Every third-party asset in `public/assets/` is listed here with its source and l
 | Interface Sounds | Kenney | CC0 1.0 | https://kenney.nl/assets/interface-sounds | Menu, Workshop, toast and drill feedback. |
 | Digital Audio | Kenney | CC0 1.0 | https://kenney.nl/assets/digital-audio | Technique layers. |
 | RPG Audio | Kenney | CC0 1.0 | https://kenney.nl/assets/rpg-audio | Gravel and sand footsteps, cloth swishes under the hand signs and swings, the hall's creaking boards, the Workshop's pages, Shift's cut. |
+| "Senbazuru" | Kevin MacLeod | CC BY 4.0 | https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100821 | Music. The title screen. |
+| "Ishikari Lore" | Kevin MacLeod | CC BY 4.0 | https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100192 | Music. The compound and the hall. |
+| "Borealis" | Scott Buckley | CC BY 4.0 | https://www.scottbuckley.com.au/library/borealis/ | Music. The valley outside the walls (the first part, faded out). |
+| "Shadows and Dust" | Scott Buckley | CC BY 4.0 | https://www.scottbuckley.com.au/library/shadows-and-dust/ | Music. The pass road (the first part, faded out). |
+| "Tears in Rain" | Scott Buckley | CC BY 4.0 | https://www.scottbuckley.com.au/library/tears-in-rain/ | Music. The outskirts (the first part, faded out). |
+| "Origami" | Scott Buckley | CC BY 4.0 | https://www.scottbuckley.com.au/library/origami/ | Music. The city of Shinonome. |
+| "Blackmoor Ninjas (No Vocals)" | Matthew Pablo | CC BY 3.0 | https://opengameart.org/content/blackmoor-ninjas-battle-theme | Music. Fights, the ward and the rooftop trial. |
+| "Mountain Emperor" | Kevin MacLeod | CC BY 4.0 | https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1700012 | Music. The Aura Clash; it opens up and swells with each exchange. |
+| binaural-birds-06-05-2013.flac | dwareing | CC0 1.0 | https://freesound.org/people/dwareing/sounds/187769/ | Ambience. The walled yard: evening birds in the trees. |
+| House Room Tone | aleclubin | CC0 1.0 | https://freesound.org/people/aleclubin/sounds/641306/ | Ambience. The hall's room tone. |
+| Wheat in the Wind | bdvictor | CC0 1.0 | https://freesound.org/people/bdvictor/sounds/240914/ | Ambience. The valley meadow: wind through the grass. |
+| Wind blowing in the bush on the top of Kitt Peak mountain | felix.blume | CC0 1.0 | https://freesound.org/people/felix.blume/sounds/135193/ | Ambience. The mountain pass: high wind in the scrub. |
+| Japan_Yukinoura_Bamboo_Forest_and_Road_.wav | RutgerMuller | CC0 1.0 | https://freesound.org/people/RutgerMuller/sounds/368823/ | Ambience. The outskirts: bamboo and a country road. |
+| busy_tokyo_street_evening_rush_3waves_120.wav | markystar | CC0 1.0 | https://freesound.org/people/markystar/sounds/75271/ | Ambience. The city: a Tokyo street at the evening rush. |
+| Gentle Stream Natural Stream Sound | BurghRecords | CC0 1.0 | https://freesound.org/people/BurghRecords/sounds/446019/ | Ambience. The valley's stream and the pass's creek, placed at their nearest stretch. |
+| Waterfall | nsmusic | CC0 1.0 | https://freesound.org/people/nsmusic/sounds/321886/ | Ambience. The falls at the north cliff, placed where the water lands. |
 
 Every recording in `public/assets/audio/sounds.pack`, by the Kenney pack (CC0 1.0) it comes from. Each is transcoded to mono Opus and kept under its original name:
 
@@ -22,6 +38,19 @@ Every recording in `public/assets/audio/sounds.pack`, by the Kenney pack (CC0 1.
 - Interface Sounds (https://kenney.nl/assets/interface-sounds): click_002, click_003, select_001, select_002, select_003, confirmation_001, confirmation_002, error_004, error_006, open_001, close_001, tick_001, tick_002, question_002, glass_002, pluck_001, bong_001, glitch_001, switch_002.
 - Digital Audio (https://kenney.nl/assets/digital-audio): phaseJump3, powerUp9, zapTwoTone, lowDown, spaceTrash1.
 
+The music, as its licenses ask to be credited:
+
+- "Senbazuru" by Kevin MacLeod (https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100821), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Level-matched for the game.
+- "Ishikari Lore" by Kevin MacLeod (https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100192), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Level-matched for the game.
+- "Borealis" by Scott Buckley (https://www.scottbuckley.com.au/library/borealis/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Cut to length and faded out; level-matched for the game.
+- "Shadows and Dust" by Scott Buckley (https://www.scottbuckley.com.au/library/shadows-and-dust/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Cut to length and faded out; level-matched for the game.
+- "Tears in Rain" by Scott Buckley (https://www.scottbuckley.com.au/library/tears-in-rain/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Cut to length and faded out; level-matched for the game.
+- "Origami" by Scott Buckley (https://www.scottbuckley.com.au/library/origami/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Level-matched for the game.
+- "Blackmoor Ninjas (No Vocals)" by Matthew Pablo (https://opengameart.org/content/blackmoor-ninjas-battle-theme), licensed under CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/). Level-matched for the game.
+- "Mountain Emperor" by Kevin MacLeod (https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1700012), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Level-matched for the game.
+
+The music and the ambience are level-matched by `tools/score.mjs`: music at -18 LUFS integrated, the place beds at -24 LUFS and the placed water at -20 LUFS, each with a true peak at most -1.5 dBTP.
+
 Typography is loaded from Google Fonts under the SIL Open Font License: Shippori Mincho B1, Zen Kaku Gothic New, Inter, and Yuji Syuku (the brush lettering).
 
-The compound itself (walls, hall, roofs, stair, bridge, ring, pond, lanterns, trees and hills), the cel-shading materials, the ink line effect, the sky, the ice, aura and shock-ring effects, the generated clothing shells, the hand poses and gestures, all UI, and every synthesized sound (the ambience beds, the music, and the whooshes, risers, booms and shimmers layered into the Techniques, src/audio) are original to this repository.
+The compound itself (walls, hall, roofs, stair, bridge, ring, pond, lanterns, trees and hills), the cel-shading materials, the ink line effect, the sky, the ice, aura and shock-ring effects, the generated clothing shells, the hand poses and gestures, all UI, and every synthesized sound (the pond lapping, the far temple bell, the taiko that strike each exchange of an Aura Clash, and the whooshes, risers, booms and shimmers layered into the Techniques, src/audio) are original to this repository.

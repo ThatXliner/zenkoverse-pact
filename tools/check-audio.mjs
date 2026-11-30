@@ -1,14 +1,21 @@
 #!/usr/bin/env node
-// What the game played, read from the mixer's cue log (`game.audio()`), since
-// a headless browser cannot be listened to. It checks that nothing is made
-// or fetched before the first click, that the click starts the mixer and the
-// sound library loads, and then that each thing that should sound did: the
-// bed indoors and out, the valley's bed past the gate (open air, grass, the
-// stream and the falls, and still no crickets), a footstep per surface, every Technique's casts and
-// its Maximum Output (charge, title, blow), hit weight by damage, the aura,
-// the drill, the interface, other bodies' steps placed in the world, and the
-// volume settings surviving a reload. Fails on any page error.
-// Usage: node tools/check-audio.mjs [url] [--port 4190]
+// What the game played, read from the mixer (`game.audio()`) and measured at
+// its listening post (`game.audio.tap()`: the level of the score, the bed and
+// the master every 100 ms, and the master's sample peak), since a headless
+// browser cannot be listened to. It checks that nothing is made or fetched
+// before the first key, that Enter on Begin starts the mixer, the title's
+// music and the sound library; then, place by place (the yard, the hall, the
+// valley, the pass, the outskirts, the city), that the place's bed is the one
+// heard and its score is the one playing, each change a crossfade; that a
+// walk across a border blends the two beds; the water placed where it runs;
+// a fight's music coming in fast and the place's picking up where it left
+// off; an Aura Clash escalating with each exchange; the tab going away
+// suspending everything; the master never reaching 0 dBFS. Then a footstep
+// per surface, every Technique's casts and its Maximum Output (charge,
+// title, blow), hit weight by damage, the aura, the drill, the interface,
+// other bodies' steps placed in the world, and the volume settings surviving
+// a reload. Fails on any page error.
+// Usage: node tools/check-audio.mjs [url] [--port 4412]
 import { chromium } from 'playwright';
 import { resolveTarget } from './lib/target.mjs';
 
@@ -19,7 +26,7 @@ const errors = [];
 page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
 page.on('console', (m) => { if (m.type() === 'error' && !/favicon|WebGL|GPU stall|Automatic fallback/.test(m.text())) errors.push(`console: ${m.text()}`); });
 const audioRequests = [];
-page.on('request', (r) => { if (/\/assets\/audio\//.test(r.url())) audioRequests.push(performance.now()); });
+page.on('request', (r) => { if (/\/assets\/audio\//.test(r.url())) audioRequests.push(r.url()); });
 const failures = [];
 const check = (ok, what) => { if (!ok) failures.push(what); console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${what}`); };
 const api = (fn, arg) => page.evaluate(([src, a]) => (0, eval)(src)(window.game, a), [fn.toString(), arg]);
@@ -28,8 +35,16 @@ const cues = async () => (await view()).log.map((e) => e.cue);
 const clear = () => api((g) => g.audioClear());
 const wait = (ms) => page.waitForTimeout(ms);
 const played = (log, name) => log.some((e) => e.cue === name && e.ctx === 'running');
+// The tap's mean level (dB) of `bus` over the last `secs` seconds, as power.
+const level = (bus, secs = 1.5) => page.evaluate(async ([b, s]) => {
+  const t = await window.game.game.audio.tap();
+  const now = window.game.audio().time;
+  const xs = t.levels.filter((l) => l.t > now - s).map((l) => Math.pow(10, l[b] / 10));
+  return xs.length ? Math.round(10 * Math.log10(xs.reduce((a, v) => a + v, 0) / xs.length) * 10) / 10 : -120;
+}, [bus, secs]);
+const deck = (v, slot) => v.score.decks.filter((d) => d.slot === slot).sort((a, b) => b.gain - a.gain)[0];
 
-console.log('before the first click');
+console.log('before the first key');
 await page.goto(`${url}?debug`);
 await page.waitForFunction(() => window.game?.game?.ready, null, { timeout: 180000 });
 await wait(800);
@@ -37,18 +52,31 @@ await wait(800);
   const v = await view();
   check(!v.unlocked && v.state === 'none', `no audio context before a gesture (state ${v.state})`);
   check(v.log.every((e) => e.ctx !== 'running'), `nothing sounded before a gesture (${v.log.length} cues asked for)`);
-  check(audioRequests.length === 0, `no sound file fetched before a gesture (${audioRequests.length})`);
+  check(audioRequests.length === 0, `no sound, music or ambience file fetched before a gesture (${audioRequests.length})`);
 }
 
-console.log('the first click');
-await page.getByRole('button', { name: 'Begin', exact: true }).click();
+console.log('Enter on Begin');
+await page.waitForFunction(() => document.activeElement?.textContent === 'Begin', null, { timeout: 60000 });
+await page.keyboard.press('Enter');
 await page.waitForFunction(() => { const a = window.game.audio(); return a.library.total > 0 && a.library.loaded + a.library.failed >= a.library.total; }, null, { timeout: 30000 }).catch(() => undefined);
+await page.evaluate(() => window.game.game.audio.tap().then((t) => t.reset()));
 {
   const v = await view();
-  check(v.unlocked && v.state === 'running', `the click unlocked the mixer (state ${v.state})`);
-  check(v.library.total > 0 && v.library.loaded === v.library.total && v.library.failed === 0, `sound library loaded after the click: ${v.library.loaded}/${v.library.total}, ${v.library.failed} failed`);
-  check(played(v.log, 'ui.open') && played(v.log, 'ui.click'), 'Begin sounded (ui.open, ui.click)');
-  check(v.ambience?.mode === 'title', `the title score plays (${v.ambience?.mode})`);
+  check(v.unlocked && v.state === 'running', `the key unlocked the mixer (state ${v.state})`);
+  check(v.library.total > 0 && v.library.loaded === v.library.total && v.library.failed === 0, `sound library loaded after the key: ${v.library.loaded}/${v.library.total}, ${v.library.failed} failed`);
+  check(played(v.log, 'ui.open'), 'Begin sounded (ui.open)');
+  const music = audioRequests.filter((u) => /\/music\//.test(u)).map((u) => u.split('/').pop());
+  check(music.includes('title.ogg') && !music.some((m) => /compound|valley|pass|outskirts|city/.test(m)), `the title's music is fetched, and no place's yet (${[...new Set(music)].join(', ')})`);
+}
+await wait(3000);
+{
+  const v = await view();
+  const t = deck(v, 'title');
+  check(v.score.slot === 'title' && t?.playing && t.time > 1, `the title's music plays (${v.score.slot}, ${t?.time.toFixed(1)} s in, gain ${t?.gain})`);
+  check(v.score.changes[0]?.fade === 'first' && v.score.changes[0]?.fadeIn >= 4, `it fades in (${v.score.changes[0]?.fadeIn} s)`);
+  const m = await level('music');
+  check(m > -45, `the score is heard on the title: ${m} dBFS`);
+  check(!v.score.failed.length, `no track failed to load (${v.score.failed.join(', ') || 'none'})`);
 }
 console.log('every cue, rendered offline');
 {
@@ -68,30 +96,133 @@ await page.waitForFunction(() => window.game.state() === 'explore', null, { time
 await api((g) => { g.god(true); g.camera('third'); });
 await wait(1500);
 
-console.log('the bed, outdoors and in');
+console.log('place by place: the bed heard and the score playing');
+// Each stop: where, the bed that should hold the listener, the score's slot.
+const PLACES = [['courtyard', 'yard', 'compound'], ['hall', 'hall', 'compound'], ['field', 'valley', 'valley'], ['teahouse', 'pass', 'pass'], ['busstop', 'outskirts', 'outskirts'], ['city:plaza', 'city', 'city']];
+const beds = {};
+for (const [where, bed, slot] of PLACES) {
+  const changed = (await view()).score.changes.length;
+  await api((g, p) => g.teleport(p), where);
+  // Sample the decks through the first seconds: a change is a crossfade when both are partly up at once.
+  let overlap = false;
+  for (let i = 0; i < 12; i++) {
+    await wait(250);
+    const v = await view();
+    const up = v.score.decks.filter((d) => d.gain > 0.05 && d.gain < 0.95);
+    if (up.length >= 2) overlap = true;
+  }
+  await wait(3500);
+  const v = await view();
+  const a = v.ambience;
+  const top = Object.entries(a.weights).sort((x, y) => y[1] - x[1])[0];
+  const b = a.beds[bed];
+  beds[bed] = await level('bed');
+  check(top[0] === bed && top[1] > 0.8 && b.playing && b.gain > 0.1, `${where}: the ${bed} bed holds the listener (weight ${a.weights[bed]}, gain ${b.gain}) and plays`);
+  check(beds[bed] > -50, `${where}: the bed is heard at ${beds[bed]} dBFS`);
+  const d = deck(v, slot);
+  const last = v.score.changes.at(-1);
+  check(v.score.slot === slot && d?.playing && d.gain > 0.9, `${where}: the ${slot} score plays (gain ${d?.gain}, ${d?.time.toFixed(1)} s in)`);
+  if (v.score.changes.length > changed) check(last.fade === 'place' && last.fadeIn >= 3 && overlap, `${where}: ${last.from} crossfades into ${slot} over ${last.fadeIn} s (both heard at once: ${overlap})`);
+  const m = await level('music');
+  check(m > -50, `${where}: the score is heard at ${m} dBFS`);
+  if (where === 'hall') check(a.indoors > 0.8 && v.rooms.hall > 0.5 && a.beds.yard.gain < 0.2, `hall: indoors ${a.indoors}, the hall's room ${v.rooms.hall}, the yard behind the walls (gain ${a.beds.yard.gain})`);
+  if (where === 'city:plaza') check(v.rooms.street > 0.3 && v.rooms.yard < 0.05, `city: the street's room (${v.rooms.street}), not the yard's (${v.rooms.yard})`);
+}
 {
-  await api((g) => g.teleport('courtyard'));
-  await wait(1500);
-  const out = (await view()).ambience;
-  await api((g) => g.teleport([0, 0.6, -12]));
-  await wait(2500);
-  const hall = (await view()).ambience;
-  check(out.mode === 'calm' && out.indoors < 0.1 && out.layers.wind > 0.03, `courtyard: wind ${out.layers.wind.toFixed(3)}, room ${out.layers.room}`);
-  check(hall.indoors > 0.8 && hall.layers.room > 0.05 && hall.layers.wind < out.layers.wind * 0.6, `hall: indoors ${hall.indoors.toFixed(2)}, room ${hall.layers.room.toFixed(3)}, wind down to ${hall.layers.wind.toFixed(3)}`);
-  check(out.open < 0.05 && out.layers.grass < 0.002, `courtyard: the walls hold the valley out (open ${out.open.toFixed(2)}, grass ${out.layers.grass})`);
+  const v = await view();
+  const lens = Object.entries(v.ambience.beds).filter(([, b]) => b.seconds > 0).map(([k, b]) => `${k} ${b.seconds}`);
+  check(lens.length > 0 && Object.values(v.ambience.beds).every((b) => b.seconds === 0 || Math.abs(b.seconds - 30) < 0.03), `beds decode to whole 30 s loops (${lens.join(', ')})`);
 }
 
-console.log('the valley bed, out of the gate');
+console.log('the water, placed where it runs');
 {
-  const sample = async (where, ms = 2600) => { await api((g, p) => g.teleport(p), where); await wait(ms); const v = await view(); return { ...v.ambience, heard: v.heard }; };
-  const yard = await sample('courtyard', 1500);
+  const sample = async (where, ms = 2600) => { await api((g, p) => g.teleport(p), where); await wait(ms); return (await view()).heard; };
+  const yard = await sample('courtyard', 2500);
   const field = await sample('field');
-  const bridge = await sample('bridge', 1200);
-  const falls = await sample('falls', 1200);
-  check(field.open > 0.8 && field.layers.grass > 0.005 && field.layers.wind > 0.03, `field: open ${field.open.toFixed(2)}, grass ${field.layers.grass.toFixed(3)}, wind ${field.layers.wind.toFixed(3)} (the yard's ${yard.layers.wind.toFixed(3)}; gusts vary both)`);
-  check(bridge.heard.stream > field.heard.stream * 2 && bridge.heard.stream > 0.1, `the stream swells at the bridge: ${field.heard.stream} in the field, ${bridge.heard.stream} on the bridge`);
-  check(falls.heard.falls > 0.15 && falls.heard.falls > yard.heard.falls * 5, `the falls roar at the pool: ${falls.heard.falls}, ${yard.heard.falls} in the yard`);
-  check(!Object.keys(field.layers).some((k) => /cricket/i.test(k)) && !Object.keys(field.events).some((k) => /cricket/i.test(k)), `no crickets in the bed (${Object.keys(field.layers).join(', ')})`);
+  const bridge = await sample('bridge', 1500);
+  const falls = await sample('falls', 1500);
+  const city = await sample('city:plaza', 4000);
+  check(bridge.stream > field.stream * 2 && bridge.stream > 0.1, `the stream swells at the bridge: ${field.stream} in the field, ${bridge.stream} on the bridge`);
+  check(falls.falls > 0.15 && falls.falls > yard.falls * 5, `the falls roar at the pool: ${falls.falls}, ${yard.falls} in the yard`);
+  check(city.stream < 0.005 && city.falls < 0.005, `no valley water in the city (stream ${city.stream}, falls ${city.falls})`);
+}
+
+console.log('a walk across a border');
+{
+  const e = await api((g) => g.world().spawns['city:entrance']);
+  await api((g, p) => { g.teleport([p[0] - 26, p[1] + 0.3, p[2]]); g.look(-Math.PI / 2, 0); }, e);
+  await wait(5000);
+  const rows = [];
+  await api((g) => g.hold('forward', true));
+  for (let i = 0; i < 11; i++) {
+    await wait(1000);
+    const v = await view();
+    rows.push({ o: v.ambience.weights.outskirts, c: v.ambience.weights.city, bed: await level('bed', 1) });
+  }
+  await api((g) => g.hold('forward', false));
+  const sums = rows.map((r) => r.o + r.c);
+  const both = rows.some((r) => r.o > 0.2 && r.c > 0.2);
+  check(rows[0].o > 0.6 && rows.at(-1).c > 0.9, `from the outskirts (${rows[0].o}) into the city (${rows.at(-1).c})`);
+  check(both && sums.every((s) => s > 0.9 && s < 1.1), `the two beds blend across it, their weights summing to ${Math.min(...sums).toFixed(2)} to ${Math.max(...sums).toFixed(2)}`);
+  const ends = Math.min(rows[0].bed, rows.at(-1).bed);
+  check(Math.min(...rows.map((r) => r.bed)) > ends - 6, `no hole in the bed at the border: ${rows.map((r) => r.bed).join(' ')} dBFS`);
+}
+
+console.log('a fight, and back');
+{
+  await api((g) => { g.teleport('courtyard'); });
+  await wait(6000);
+  const before = deck(await view(), 'compound')?.time ?? 0;
+  await api((g) => { g.teleport('ring'); g.encounter('sparring'); });
+  await wait(1500);
+  let v = await view();
+  check(v.score.slot === 'fight' && v.score.changes.at(-1).fadeIn <= 1, `a fight's music comes in fast (${v.score.slot}, ${v.score.changes.at(-1).fadeIn} s)`);
+  await wait(4000);
+  v = await view();
+  check(deck(v, 'fight')?.gain > 0.9 && (await level('music')) > -45, `and plays (gain ${deck(v, 'fight')?.gain})`);
+  const paused = deck(v, 'compound');
+  check(paused && !paused.playing && paused.time >= before, `the compound's music waits where it was (${paused?.time.toFixed(1)} s, after ${before.toFixed(1)} s)`);
+  await api((g) => g.game.encounters.reset());
+  await wait(1500);
+  check((await view()).score.slot === 'fight', 'the fight music holds a moment after the fight');
+  await wait(4500);
+  v = await view();
+  const back = v.score.changes.at(-1);
+  check(v.score.slot === 'compound' && back.fade === 'calm' && deck(v, 'compound').time > (paused?.time ?? 0), `then the compound's picks up where it left off (${back.fade}, ${back.fadeIn} s, at ${deck(v, 'compound').time.toFixed(1)} s)`);
+}
+
+console.log('an Aura Clash, escalating');
+{
+  await api((g) => { g.refinement(0); g.auraReady(); g.encounter('ancient'); g.camera('top'); });
+  await wait(1500);
+  await page.keyboard.down('KeyF'); await wait(80); await page.keyboard.up('KeyF');
+  const started = await page.waitForFunction(() => window.game.aura().clash.stage !== null, null, { timeout: 15000 }).then(() => true, () => false);
+  check(started, 'the Master\'s field reaches the body layer and a clash starts');
+  const byRound = new Map();
+  for (let i = 0; i < 60 && (await api((g) => g.aura().clash.stage !== null)); i++) {
+    const s = await api((g) => ({ round: g.aura().clash.view?.round ?? 0, score: g.audio().score }));
+    if (s.score.slot === 'clash' && s.round > 0) byRound.set(s.round, s.score.clash);
+    await wait(150);
+  }
+  const rows = [...byRound.entries()].sort((a, b) => a[0] - b[0]);
+  const v = await view();
+  check(v.score.changes.some((c) => c.to === 'clash' && c.fadeIn < 0.5), 'the clash cuts in');
+  check(rows.length >= 2 && rows.every(([, c], i) => i === 0 || (c.heat > rows[i - 1][1].heat && c.filter >= rows[i - 1][1].filter)), `each exchange opens it up: ${rows.map(([r, c]) => `round ${r} heat ${c.heat} filter ${c.filter} Hz`).join('; ')}`);
+  check(v.score.clash.strikes >= rows.length, `a taiko strikes each exchange (${v.score.clash.strikes})`);
+  await api((g) => g.game.encounters.reset());
+}
+
+console.log('the tab goes away and comes back');
+{
+  const hide = (h) => page.evaluate((hidden) => { Object.defineProperty(document, 'hidden', { value: hidden, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); }, h);
+  await hide(true);
+  await wait(400);
+  let v = await view();
+  check(v.state === 'suspended' && v.score.decks.every((d) => !d.playing), `hidden: the context suspends (${v.state}) and the music stops`);
+  await hide(false);
+  await wait(800);
+  v = await view();
+  check(v.state === 'running' && v.score.decks.some((d) => d.playing), `back: it runs again (${v.state}) and the music with it`);
 }
 
 console.log('footsteps per surface');
@@ -189,6 +320,19 @@ console.log('interface');
   await api((g) => { g.game.audio.play('ui.toast'); });
   const log = await cues();
   check(log.includes('ui.workshop.open') && log.includes('ui.workshop.close'), `the Workshop opens and closes audibly: ${log.filter((c) => c.startsWith('ui.')).join(', ')}`);
+}
+
+console.log('the master, and what is held');
+{
+  // Minutes at home: the beds of the places left behind have been let go.
+  const v = await view();
+  const held = Object.entries(v.ambience.beds).filter(([, b]) => b.seconds > 0).map(([k]) => k);
+  check(held.every((k) => ['yard', 'hall', 'valley'].includes(k)), `only the beds near the listener stay decoded (${held.join(', ')}; ${v.ambience.heldSeconds} s of audio)`);
+}
+{
+  const peak = await page.evaluate(async () => (await window.game.game.audio.tap()).peak);
+  const db = Math.round(20 * Math.log10(peak || 1e-9) * 10) / 10;
+  check(peak > 0.01 && peak < 1, `the master never clipped: sample peak ${db} dBFS over the whole run`);
 }
 
 console.log('volume settings persist');

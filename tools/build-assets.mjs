@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // Builds public/assets from raw CC0 downloads and writes CREDITS.md and the
-// asset manifest. Usage: node tools/build-assets.mjs <raw-download-dir> [--only human,props,audio]
-// The raw dir holds: kaykit-city/, kenney/<pack>/, quaternius/.
+// asset manifest. Usage: node tools/build-assets.mjs <raw-download-dir> [--only human,props,audio,music,beds]
+// The raw dir holds: kaykit-city/, kenney/<pack>/, quaternius/. The music and
+// beds sections download their pinned sources into music/ and beds/ there
+// (tools/score.mjs).
 // With --only, just those sections rebuild and the rest of public/assets stays;
 // the manifest is always regenerated from what is on disk.
 //
@@ -15,14 +17,18 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { buildHuman } from './human.mjs';
 import { writeManifest } from './manifest.mjs';
+import { buildMusic, buildBeds, printRows, musicCredits, musicAttributions, bedCredits } from './score.mjs';
 
-const USAGE = 'usage: node tools/build-assets.mjs <raw-download-dir> [--only human,props,audio]';
-const SECTIONS = ['human', 'props', 'audio'];
+const USAGE = 'usage: node tools/build-assets.mjs <raw-download-dir> [--only human,props,audio,music,beds]';
+const SECTIONS = ['human', 'props', 'audio', 'music', 'beds'];
 // What each section reads from the raw dir.
 const NEEDS = {
   human: ['quaternius/Universal Base Characters[Standard]', 'quaternius/Universal Animation Library[Standard]'],
   props: ['kenney/city-kit-suburban', 'kenney/food-kit', 'kenney/furniture-kit', 'kaykit-city'],
   audio: ['kenney/impact-sounds/Audio', 'kenney/interface-sounds/Audio', 'kenney/digital-audio/Audio', 'kenney/rpg-audio/Audio'],
+  // Downloaded into the raw dir when missing.
+  music: [],
+  beds: [],
 };
 const fail = (msg) => { console.error(`build-assets: ${msg}\n${USAGE}`); process.exit(1); };
 
@@ -128,7 +134,7 @@ const sections = {
       { title: 'RPG Audio', author: 'Kenney', url: 'https://kenney.nl/assets/rpg-audio', license: 'CC0 1.0', use: 'Gravel and sand footsteps, cloth swishes under the hand signs and swings, the hall\'s creaking boards, the Workshop\'s pages, Shift\'s cut.' },
     ],
     build() {
-      rmSync(join(out, 'audio'), { recursive: true, force: true });
+      rmSync(join(out, 'audio', 'sounds.pack'), { force: true });
       mkdirSync(join(out, 'audio'), { recursive: true });
       const tmp = mkdtempSync(join(tmpdir(), 'zenko-audio-'));
       // Mono (the game places every sound itself), Opus at 40 kb/s, any
@@ -150,6 +156,14 @@ const sections = {
       rmSync(tmp, { recursive: true, force: true });
     },
   },
+  music: {
+    credits: musicCredits(),
+    async build() { printRows(await buildMusic(raw, out)); },
+  },
+  beds: {
+    credits: bedCredits(),
+    async build() { printRows(await buildBeds(raw, out)); },
+  },
 };
 
 for (const [name, s] of Object.entries(sections)) {
@@ -165,12 +179,15 @@ if (existsSync(live)) renameSync(live, old);
 renameSync(out, live);
 rmSync(old, { recursive: true, force: true });
 
-export const CREDITS_FOOT = ['Typography is loaded from Google Fonts under the SIL Open Font License: Shippori Mincho B1, Zen Kaku Gothic New, Inter, and Yuji Syuku (the brush lettering).', '', 'The compound itself (walls, hall, roofs, stair, bridge, ring, pond, lanterns, trees and hills), the cel-shading materials, the ink line effect, the sky, the ice, aura and shock-ring effects, the generated clothing shells, the hand poses and gestures, all UI, and every synthesized sound (the ambience beds, the music, and the whooshes, risers, booms and shimmers layered into the Techniques, src/audio) are original to this repository.'];
+export const CREDITS_FOOT = ['Typography is loaded from Google Fonts under the SIL Open Font License: Shippori Mincho B1, Zen Kaku Gothic New, Inter, and Yuji Syuku (the brush lettering).', '', 'The compound itself (walls, hall, roofs, stair, bridge, ring, pond, lanterns, trees and hills), the cel-shading materials, the ink line effect, the sky, the ice, aura and shock-ring effects, the generated clothing shells, the hand poses and gestures, all UI, and every synthesized sound (the pond lapping, the far temple bell, the taiko that strike each exchange of an Aura Clash, and the whooshes, risers, booms and shimmers layered into the Techniques, src/audio) are original to this repository.'];
 const lines = ['# Credits', '', 'Every third-party asset in `public/assets/` is listed here with its source and license. `tools/build-assets.mjs` compresses them from the raw downloads (meshopt for geometry) and writes this file.', '', '| Asset | Author | License | Source | Used for |', '| --- | --- | --- | --- | --- |'];
 for (const s of Object.values(sections)) for (const c of s.credits) lines.push(`| ${c.title} | ${c.author} | ${c.license} | ${c.url} | ${c.use} |`);
 const packTitle = { 'impact-sounds': 'Impact Sounds', 'interface-sounds': 'Interface Sounds', 'digital-audio': 'Digital Audio', 'rpg-audio': 'RPG Audio' };
 lines.push('', 'Every recording in `public/assets/audio/sounds.pack`, by the Kenney pack (CC0 1.0) it comes from. Each is transcoded to mono Opus and kept under its original name:', '');
 for (const [pack, names] of Object.entries(audio)) lines.push(`- ${packTitle[pack]} (https://kenney.nl/assets/${pack}): ${names.join(', ')}.`);
+lines.push('', 'The music, as its licenses ask to be credited:', '');
+for (const a of musicAttributions()) lines.push(`- ${a}`);
+lines.push('', 'The music and the ambience are level-matched by `tools/score.mjs`: music at -18 LUFS integrated, the place beds at -24 LUFS and the placed water at -20 LUFS, each with a true peak at most -1.5 dBTP.');
 lines.push('', ...CREDITS_FOOT, '');
 writeFileSync(join(root, 'CREDITS.md'), lines.join('\n'));
-console.log(`assets: ${manifest.files.length} files, ${(manifest.total / 1e6).toFixed(1)} MB at boot; ${(manifest.audioTotal / 1e6).toFixed(2)} MB of sound after the first click`);
+console.log(`assets: ${manifest.files.length} files, ${(manifest.total / 1e6).toFixed(1)} MB at boot; ${(manifest.audioTotal / 1e6).toFixed(2)} MB of sound and ${(manifest.streamTotal / 1e6).toFixed(2)} MB of music and ambience after the first click`);

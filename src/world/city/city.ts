@@ -43,7 +43,7 @@ const PLACES: readonly Place[] = LANDMARKS.map((l) => ({
   at: new THREE.Vector3(l.at[0], 0, l.at[1]), label: new THREE.Vector3(l.at[0], 4.5, l.at[1]),
 }));
 
-const ZONE_LIST: Zone[] = ZONES.map((z) => ({ id: z.id, label: z.label, jp: z.jp, min: v3(z.min), max: v3(z.max), general: z.id === 'city' || z.id === 'city-roofs' }));
+const ZONE_LIST: Zone[] = ZONES.map((z) => ({ id: z.id, label: z.label, jp: z.jp, min: v3(z.min), max: v3(z.max), general: z.id === 'city' || z.id === 'city-roofs', area: z.id === 'city' }));
 
 // What a foot lands on in the ward: the canal, the park's grass, the
 // shrine's and the Kuroda yard's raked gravel, wooden boards where the

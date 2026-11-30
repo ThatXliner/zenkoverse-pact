@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { Game } from '../app/game';
 import { toast } from '../app/game';
+import { turnPage } from '../app/curtain';
 import { netUi, savedName, saveName, roomFromUrl, cleanRoom } from '../net/net';
 import { seatSuit } from '../net/remote';
 import { RULES } from '../net/protocol';
@@ -44,7 +45,7 @@ export function OnlineMenu({ game, back }: { game: Game; back: () => void }) {
     <div class="pause-menu">
       <button onClick={back}>Resume</button>
       <button onClick={copyRoomLink}>Copy room link</button>
-      <button onClick={() => game.leaveOnline()}>Leave the room</button>
+      <button onClick={() => turnPage(() => game.leaveOnline())}>Leave the room</button>
       <p class="online-note">The room does not pause. You can still be hit while this menu is open.</p>
     </div>
   );

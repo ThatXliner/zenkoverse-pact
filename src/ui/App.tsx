@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import type { ComponentChildren } from 'preact';
+import { curtain, turnPage } from '../app/curtain';
 import type { Game } from '../app/game';
 import { appState, setState, pause, resume, type PauseTab } from '../app/state';
 import { settings, setSetting, type Quality, type CutscenePlay } from '../app/settings';
@@ -22,30 +24,61 @@ const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
 
 export function App({ game }: { game: Game }) {
   const st = appState.value;
+  // The loading page stays over the title for a moment once the game is
+  // ready, and dissolves into the world behind the same lettering.
+  const [veil, setVeil] = useState(true);
+  const booting = st.kind === 'boot';
+  useEffect(() => { if (booting) return; const t = setTimeout(() => setVeil(false), BOOT_DISSOLVE_MS); return () => clearTimeout(t); }, [booting]);
   return (
     <>
-      {st.kind === 'boot' && <Boot progress={st.progress} label={st.label} />}
       {st.kind === 'title' && <Title game={game} />}
+      {(booting || veil) && <Boot progress={booting ? st.progress : 1} label={booting ? st.label : 'Ready'} leaving={!booting} />}
       {(st.kind === 'tutorial' || st.kind === 'explore' || st.kind === 'encounter' || st.kind === 'drill' || st.kind === 'cinematic' || st.kind === 'rooftop' || st.kind === 'paused') && <Hud game={game} />}
       <RooftopLayer game={game} />
       <EyeInstall />
       {st.kind === 'workshop' && <Workshop game={game} />}
       {st.kind === 'paused' && <Pause game={game} tab={st.tab} />}
       {st.kind === 'defeat' && <Defeat game={game} />}
+      <Curtain />
     </>
   );
 }
 
-function Boot({ progress, label }: { progress: number; label: string }) {
+const BOOT_DISSOLVE_MS = 1400;
+// The first title after loading lies under the loading page and must not fade in a second time.
+let titleShown = false;
+
+// The title's lettering, set the same on the loading page so the one becomes the other.
+function Brand({ children }: { children: ComponentChildren }) {
   return (
-    <div class="boot">
-      <div class="boot-inner">
-        <h1>禅光<small>ZENKOVERSE · PACT</small></h1>
-        <div class="bar"><i style={{ width: `${Math.round(progress * 100)}%` }} /></div>
-        <div class="boot-row"><span>{label}</span><span>{Math.round(progress * 100)}%</span></div>
-      </div>
+    <div class="title-brand">
+      <div class="kicker">The Zenkoverse power system</div>
+      <div class="jp-big">契<em>約</em></div>
+      <div class="sub">A dojo at dusk, one Technique, and the Pacts you write to shape it. Every ability is a sacrifice the universe reads back to you.</div>
+      {children}
     </div>
   );
+}
+
+// Loading: the title page on a dark ground, the bar where the menu will be.
+// The menu's room is kept so the lettering stands exactly where the title's does.
+function Boot({ progress, label, leaving }: { progress: number; label: string; leaving: boolean }) {
+  return (
+    <div class={`title boot ${leaving ? 'leaving' : ''}`} aria-busy={!leaving}>
+      <Brand>
+        <div class="boot-load">
+          <div class="menu" aria-hidden="true">{[0, 1, 2, 3, 4].map((i) => <button key={i} tabIndex={-1}>&nbsp;</button>)}</div>
+          <div class="load"><div class="bar"><i style={{ width: `${Math.round(progress * 100)}%` }} /></div><div class="boot-row"><span>{label}</span><span>{Math.round(progress * 100)}%</span></div></div>
+        </div>
+      </Brand>
+      <div class="title-foot" aria-hidden="true"><span>&nbsp;</span></div>
+    </div>
+  );
+}
+
+function Curtain() {
+  const phase = curtain.value;
+  return phase === 'clear' ? null : <div class={`curtain ${phase}`} data-phase={phase} />;
 }
 
 function Title({ game }: { game: Game }) {
@@ -91,12 +124,10 @@ function Title({ game }: { game: Game }) {
       </div>
     );
   }
+  const [afterBoot] = useState(() => { const first = !titleShown; titleShown = true; return first; });
   return (
-    <div class="title" ref={root}>
-      <div class="title-brand">
-        <div class="kicker">The Zenkoverse power system</div>
-        <div class="jp-big">契<em>約</em></div>
-        <div class="sub">A dojo at dusk, one Technique, and the Pacts you write to shape it. Every ability is a sacrifice the universe reads back to you.</div>
+    <div class={`title ${afterBoot ? 'after-boot' : ''}`} ref={root}>
+      <Brand>
         <div class="menu" style="margin-top:18px">
           <button data-autofocus onClick={() => { setRooftop(false); setOnline(false); setSelect(true); game.audio.play('ui.open'); }}>Begin</button>
           <button onClick={() => { setRooftop(false); setOnline(true); setSelect(true); game.audio.play('ui.open'); }}>Play Online</button>
@@ -104,7 +135,7 @@ function Title({ game }: { game: Game }) {
           <button onClick={() => { pause('settings'); setState({ kind: 'paused', resume: { kind: 'title' }, tab: 'settings' }); }}>Settings</button>
           <button onClick={() => setState({ kind: 'paused', resume: { kind: 'title' }, tab: 'codex' })}>Codex</button>
         </div>
-      </div>
+      </Brand>
       <div class="title-foot"><span>↑ ↓ choose · Enter to begin · The cursor aims once inside</span><span>v0.3 · proof of concept</span></div>
     </div>
   );
@@ -162,8 +193,8 @@ function Pause({ game, tab }: { game: Game; tab: PauseTab }) {
                 <button onClick={() => { resume(); game.tutorial.skip(); game.requestLock(); }}>Skip tutorial</button>
                 <button onClick={() => { resume(); game.startRun(); }}>Replay tutorial</button>
                 {st.kind === 'paused' && st.resume.kind === 'rooftop' && <button onClick={() => game.rooftop.abandon()}>Leave the rooftop</button>}
-                <button onClick={() => { game.rooftop.abandon(); game.book.resetAll(); game.mastery.reset(); setState({ kind: 'title' }); }}>Reset Pacts and mastery</button>
-                <button onClick={() => { game.rooftop.abandon(); setState({ kind: 'title' }); }}>Quit to title</button>
+                <button onClick={() => turnPage(() => { game.rooftop.abandon(); game.book.resetAll(); game.mastery.reset(); setState({ kind: 'title' }); })}>Reset Pacts and mastery</button>
+                <button onClick={() => turnPage(() => { game.rooftop.abandon(); setState({ kind: 'title' }); })}>Quit to title</button>
               </div>
               <Status game={game} />
             </div>
@@ -222,9 +253,9 @@ function Defeat({ game }: { game: Game }) {
         <div class="jp">敗北</div>
         <p>{game.downInWard ? 'You went down in Shinonome.' : 'You went down in the yard.'} The Pacts you inscribed remain.</p>
         <div style="display:flex;gap:10px;justify-content:center;margin-top:18px">
-          {game.downInWard && <button class="btn primary" onClick={() => game.getUp()}>Get up</button>}
-          <button class={game.downInWard ? 'btn' : 'btn primary'} onClick={() => game.startRun({ skipTutorial: true })}>Back to the yard</button>
-          <button class="btn" onClick={() => setState({ kind: 'title' })}>Title</button>
+          {game.downInWard && <button class="btn primary" onClick={() => turnPage(() => game.getUp())}>Get up</button>}
+          <button class={game.downInWard ? 'btn' : 'btn primary'} onClick={() => turnPage(() => game.startRun({ skipTutorial: true }))}>Back to the yard</button>
+          <button class="btn" onClick={() => turnPage(() => setState({ kind: 'title' }))}>Title</button>
         </div>
       </div>
     </div>

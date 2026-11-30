@@ -320,7 +320,7 @@ export const OUTSKIRTS: RegionDef = {
     return {
       zones: [
         zone('busstop', 'Bus stop', '停留所', -9, 2, 26, 40),
-        zone('outskirts', 'The outskirts', '郊外', -60, EAST_END, -2, 96, true),
+        { ...zone('outskirts', 'The outskirts', '郊外', -60, EAST_END, -2, 96, true), area: true },
       ],
       groundAt: (x, z) => (x >= -80 && x <= EAST_END && z >= -10 && z <= 100 ? 0 : null),
       surfaceAt(p, tag): Surface | null {

@@ -263,3 +263,32 @@ body.top-view .hud { cursor: none; }
      runs, the panel keeps only the score and the cue. */
   .drill-hud.running ul { display: none; }
 }
+
+/* A stage of the journey, lettered across the top of the page as the player
+   walks into it: the name brushed on left to right, the rule drawn out from
+   the middle, the English set under it, then the page given back. */
+.place-title { position: absolute; left: 50%; translate: -50% 0; width: max-content; max-width: calc(100vw - 2 * var(--hud-pad)); top: calc(var(--below-compass) + 4vh); display: grid; justify-items: center; gap: 10px; text-align: center; animation: place-hold 5.2s linear forwards; }
+.place-title .jp { font-family: var(--brush); font-size: clamp(40px, 5.2vw, 72px); line-height: 1; letter-spacing: 0.18em; margin-right: -0.18em; color: var(--paper); -webkit-text-stroke: 7px var(--ink-line); paint-order: stroke fill; animation: place-brush 1.1s cubic-bezier(0.45, 0, 0.2, 1) 0.1s backwards; }
+.place-title .rule { display: block; width: clamp(120px, 16vw, 220px); height: 2px; background: var(--paper); box-shadow: 0 0 0 1.5px var(--ink-line); animation: place-rule 0.9s var(--ease) 0.55s backwards; }
+.place-title .en { padding: 2px 10px; font-size: 11px; font-weight: 700; letter-spacing: 0.34em; text-transform: uppercase; color: var(--paper-ink); background: var(--paper); border: 1.5px solid var(--ink-line); animation: place-word 0.7s var(--ease) 0.8s backwards; }
+@keyframes place-hold { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes place-brush { from { clip-path: inset(-20% 100% -20% 0); letter-spacing: 0.26em; } to { clip-path: inset(-20% -10% -20% 0); letter-spacing: 0.18em; } }
+@keyframes place-rule { from { transform: scaleX(0); } }
+@keyframes place-word { from { opacity: 0; transform: translateY(4px); } }
+@keyframes place-fade { 0% { opacity: 0; } 6%, 80% { opacity: 1; } 100% { opacity: 0; } }
+/* On a phone the captions take the width under the compass: the name sits lower, above the player. */
+@media (max-width: 600px) { .place-title { top: 34vh; } .place-title .jp { font-size: 36px; } }
+@media (prefers-reduced-motion: reduce) {
+  .place-title { animation: place-fade 5.2s linear forwards !important; }
+  .place-title * { animation: none !important; }
+}
+
+/* The edges come in after the picture: on a run's arrival they wait for the
+   camera to come down from the title, and after a cutscene they return one
+   after another instead of all at once. */
+.hud .captions, .hud .top-center, .hud .vitals, .hud .abilities { animation: edge-in 0.55s var(--ease) backwards; }
+.hud .top-center { animation-delay: 0.06s; }
+.hud .vitals { animation-delay: 0.14s; --edge-from: 0 10px; }
+.hud .abilities { animation-delay: 0.2s; --edge-from: 0 10px; }
+.hud.arriving .captions, .hud.arriving .top-center, .hud.arriving .vitals, .hud.arriving .abilities { animation: none; opacity: 0; }
+@keyframes edge-in { from { opacity: 0; translate: var(--edge-from, 0 -8px); } }

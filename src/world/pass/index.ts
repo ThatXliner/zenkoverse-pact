@@ -51,7 +51,7 @@ const PASS_ZONES: Zone[] = [
   box('col', 'The col', '峠', COL.x - 14, COL.x + 10, COL.z - 12, COL.z + 10),
   box('switchbacks', 'Switchbacks', '九十九折', 28, 110, 148, 202),
   box('descent', 'The way down', '下り坂', 20, 110, 262, 420),
-  box('pass', 'The pass road', '峠道', GRID.x0, GRID_X1, 86, GRID_Z1, true),
+  { ...box('pass', 'The pass road', '峠道', GRID.x0, GRID_X1, 86, GRID_Z1, true), area: true },
 ];
 
 // ------------------------------------------------------------ map

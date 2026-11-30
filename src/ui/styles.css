@@ -31,11 +31,17 @@ kbd { display: inline-block; font-family: var(--sans); font-size: 11px; font-wei
 .kicker { font-family: var(--sans); font-weight: 500; font-size: 11px; letter-spacing: 0.32em; text-transform: uppercase; color: var(--dim); }
 .jp { font-family: var(--serif); }
 
-/* Boot */
-.boot { position: absolute; inset: 0; display: grid; place-items: center; background: radial-gradient(120% 90% at 50% 110%, #1a0f17 0%, var(--ink) 60%); }
-.boot-inner { width: min(560px, 80vw); display: grid; gap: 22px; }
-.boot h1 { font-family: var(--serif); font-weight: 400; font-size: clamp(34px, 5vw, 64px); margin: 0; letter-spacing: 0.04em; line-height: 1; }
-.boot h1 small { display: block; font-size: 0.38em; letter-spacing: 0.5em; color: var(--mist); margin-top: 10px; }
+/* Boot: the title page on a dark ground, the loading bar where the menu
+   will be. Once ready the ground dissolves into the world behind the same
+   lettering, and the menu comes up through it. */
+.title.boot { background: radial-gradient(120% 90% at 50% 110%, #1a0f17 0%, var(--ink) 60%); animation: none; }
+.title.boot.leaving { animation: veil-out 1.3s var(--ease) forwards; pointer-events: none; }
+.boot-load { position: relative; margin-top: 18px; }
+.boot-load .menu { visibility: hidden; }
+.boot-load .load { position: absolute; left: 0; top: 14px; width: min(420px, 60vw); display: grid; gap: 12px; }
+.title.boot.leaving .load { animation: veil-out 0.4s var(--ease) forwards; }
+.title.after-boot { animation: none; }
+@keyframes veil-out { to { opacity: 0; } }
 .bar { height: 2px; background: var(--line); position: relative; overflow: hidden; }
 .bar > i { position: absolute; inset: 0; right: auto; background: var(--paper); transition: width 0.25s var(--ease); }
 .boot-row { display: flex; justify-content: space-between; font-size: 12px; color: var(--mist); letter-spacing: 0.08em; }
@@ -371,6 +377,18 @@ button.ph.on { background: var(--c); color: var(--ink); border-bottom-color: tra
 .defeat p { color: var(--mist); letter-spacing: 0.1em; }
 
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+
+/* A scene change behind a turned page: ink sweeps across on a slant, the
+   change is made under it, and the page lifts off the other way. */
+.curtain { position: fixed; inset: 0; z-index: 90; pointer-events: all; background: var(--tone), var(--ink); }
+.curtain.closing { animation: page-cover 0.28s cubic-bezier(0.55, 0, 0.85, 0.35) forwards; }
+.curtain.opening { animation: page-lift 0.56s var(--ease) forwards; }
+@keyframes page-cover { from { clip-path: polygon(0 0, 0 0, -14% 100%, 0 100%); } to { clip-path: polygon(0 0, 114% 0, 100% 100%, 0 100%); } }
+@keyframes page-lift { from { clip-path: polygon(0 0, 114% 0, 100% 100%, -14% 100%); } to { clip-path: polygon(114% 0, 114% 0, 100% 100%, 100% 100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .curtain.closing { animation: fade 0.28s linear forwards !important; }
+  .curtain.opening { animation: veil-out 0.56s linear forwards !important; }
+}
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
 @keyframes banner { 0% { opacity: 0; transform: scale(1.08); letter-spacing: 0.3em; } 12% { opacity: 1; transform: scale(1); } 80% { opacity: 1; } 100% { opacity: 0; } }

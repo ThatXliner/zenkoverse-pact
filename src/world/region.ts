@@ -24,8 +24,11 @@ export interface Bounds { x0: number; x1: number; z0: number; z1: number }
 // A named place on the ground. The HUD shows the label (and the kanji, when
 // there is one) as the player walks in. `indoors` softens the bed and lets
 // the aura dome stop at the ceiling. `general` marks the region's catch-all
-// zone, which any specific zone (in any region) overrides.
-export interface Zone { id: string; label: string; jp?: string; min: THREE.Vector3; max: THREE.Vector3; indoors?: boolean; general?: boolean }
+// zone, which any specific zone (in any region) overrides. `area` marks a
+// zone the size of a journey's stage (the Academy, the valley, the pass
+// road, the outskirts, Shinonome): walking into one, its name is lettered
+// large across the top of the page (src/app/places.ts).
+export interface Zone { id: string; label: string; jp?: string; min: THREE.Vector3; max: THREE.Vector3; indoors?: boolean; general?: boolean; area?: boolean }
 
 // A place worth walking to: the compass, the map, the tracked marker and the
 // waypoint stones read these. Standing near `shrine` counts it as visited.

@@ -23,12 +23,17 @@ export interface Shot {
 }
 
 const ease = (t: number): number => t * t * (3 - 2 * t);
+// A long glide wants a gentler start and a softer landing than a view switch.
+const settle = (t: number): number => t * t * t * (t * (t * 6 - 15) + 10);
 // The top-down view: the classic arena's high angle. The camera hangs this
 // far above and behind a point between the player and the cursor, and looks
 // north, so up on the screen is up on the map.
 const TOP_OFFSET = new THREE.Vector3(0, 17.5, 11.5);
 const TOP_FOV = 46;
 const TOP_LEAD = 0.16;
+// How far the body may rise above the floor the top-down view holds before
+// the view rises with it: a jump stays inside it, a Technique's launch does not.
+const TOP_AIR_HOLD = 2.5;
 // The scroll wheel steps the top-down view through these heights (scales of
 // TOP_OFFSET, far to near). In past the nearest it goes over the shoulder,
 // then into first person; out walks the same ladder back.
@@ -69,6 +74,14 @@ export class CameraRig {
   private armDist = 3.0;
   private topTarget = new THREE.Vector3();
   private topSettled = false;
+  // How much of the cursor lead the top-down view takes: none while a run
+  // arrives (the cursor's ground point swings as the camera comes down), then
+  // eased back in once it has landed.
+  private leadK = 1;
+  // The floor the top-down view frames: it holds through a jump, so the body
+  // rises on the page instead of the yard dropping away under it, and follows
+  // at once when the player drops lower.
+  private topFloor = 0;
   // The top-down zoom stage, and the eased scale it snaps toward.
   topStage = TOP_ZOOM_DEFAULT;
   private topScale: number = TOP_ZOOMS[TOP_ZOOM_DEFAULT];
@@ -77,7 +90,9 @@ export class CameraRig {
   private shotT = 0;
   private tmpPos = new THREE.Vector3();
   private tmpLook = new THREE.Vector3();
-  private switchFrom: { pos: THREE.Vector3; quat: THREE.Quaternion; fov: number } | null = null;
+  // Where the camera eases from. With `look`, the point it was looking at,
+  // it swings round that point to the new one instead of cutting across.
+  private switchFrom: { pos: THREE.Vector3; quat: THREE.Quaternion; fov: number; seconds: number; curve: (t: number) => number; look?: THREE.Vector3 } | null = null;
   private switchT = 0;
   readonly forward = new THREE.Vector3(0, 0, -1);
 
@@ -104,8 +119,7 @@ export class CameraRig {
   // Eases into `mode` from wherever the camera is now.
   setMode(mode: CameraMode): void {
     if (mode === this.mode) return;
-    this.switchFrom = { pos: this.camera.position.clone(), quat: this.camera.quaternion.clone(), fov: this.camera.fov };
-    this.switchT = 0;
+    this.easeFromHere(SWITCH_SECONDS, ease);
     // The cursor aim pitches down at the ground; a view the mouse turns
     // starts level instead.
     if (this.mode === 'top') this.pitch = -0.12;
@@ -148,9 +162,23 @@ export class CameraRig {
   cutBack(): void {
     if (!this.shot) return;
     this.shot = null;
-    this.switchFrom = { pos: this.camera.position.clone(), quat: this.camera.quaternion.clone(), fov: this.camera.fov };
-    this.switchT = 0;
+    this.easeFromHere(SWITCH_SECONDS, ease);
     this.topSettled = false;
+  }
+
+  // A run begins under the title's slow orbit: the camera glides down from
+  // that vista into the player's own view instead of cutting to it, swinging
+  // round so what it looks at stays on the page the whole way down.
+  arrive(seconds: number, lookingAt: THREE.Vector3): void {
+    this.easeFromHere(seconds, settle);
+    this.switchFrom!.look = lookingAt.clone();
+    this.topSettled = false;
+    this.leadK = 0;
+  }
+
+  private easeFromHere(seconds: number, curve: (t: number) => number): void {
+    this.switchFrom = { pos: this.camera.position.clone(), quat: this.camera.quaternion.clone(), fov: this.camera.fov, seconds, curve };
+    this.switchT = 0;
   }
 
   // Puts a cutscene's shot on screen now, so a cut lands on the frame it is
@@ -170,6 +198,8 @@ export class CameraRig {
   }
 
   get inShot(): boolean { return this.shot !== null; }
+  // Still easing from an old pose into the view: a view switch, a cutscene's return, a run's arrival.
+  get easing(): boolean { return this.switchFrom !== null; }
   get isFirst(): boolean { return this.blend < 0.5; }
   get isTop(): boolean { return this.mode === 'top'; }
   // Yaw of the camera's forward on the ground: what W moves along.
@@ -229,8 +259,11 @@ export class CameraRig {
     } else {
       // Top-down: the target sits a little toward the cursor, so the view
       // leads where the player is looking, and settles with a soft spring.
-      const want = playerPos.clone();
-      if (this.aimPoint) want.lerp(new THREE.Vector3(this.aimPoint.x, playerPos.y, this.aimPoint.z), TOP_LEAD);
+      if (grounded || !this.topSettled || playerPos.y < this.topFloor) this.topFloor = playerPos.y;
+      else this.topFloor = Math.max(this.topFloor, playerPos.y - TOP_AIR_HOLD);
+      const want = playerPos.clone().setY(this.topFloor);
+      if (!this.switchFrom) this.leadK = Math.min(1, this.leadK + rawDt * 1.5);
+      if (this.aimPoint) want.lerp(new THREE.Vector3(this.aimPoint.x, this.topFloor, this.aimPoint.z), TOP_LEAD * settle(this.leadK));
       if (!this.topSettled) { this.topTarget.copy(want); this.topSettled = true; }
       this.topTarget.lerp(want, 1 - Math.exp(-6 * rawDt));
       pos.copy(this.topTarget).addScaledVector(TOP_OFFSET, this.topScale);
@@ -242,12 +275,13 @@ export class CameraRig {
 
     // The switch between views: ease from the pose the camera had.
     if (this.switchFrom) {
+      const from = this.switchFrom;
       this.switchT += rawDt;
-      const u = ease(Math.min(1, this.switchT / SWITCH_SECONDS));
-      pos.lerpVectors(this.switchFrom.pos, pos, u);
-      quat.slerpQuaternions(this.switchFrom.quat, quat, u);
-      fov = THREE.MathUtils.lerp(this.switchFrom.fov, fov, u);
-      if (this.switchT >= SWITCH_SECONDS) this.switchFrom = null;
+      const u = from.curve(Math.min(1, this.switchT / from.seconds));
+      if (from.look) this.swing(from.pos, from.look, pos, playerPos, u, quat);
+      else { pos.lerpVectors(from.pos, pos, u); quat.slerpQuaternions(from.quat, quat, u); }
+      fov = THREE.MathUtils.lerp(from.fov, fov, u);
+      if (this.switchT >= from.seconds) this.switchFrom = null;
     }
     this.camera.position.copy(pos);
     this.camera.quaternion.copy(quat);
@@ -273,6 +307,21 @@ export class CameraRig {
     this.camera.updateProjectionMatrix();
     this.forward.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
     void dt;
+  }
+
+  // A swing between two framings: the point looked at slides from one to the
+  // other while the camera turns round it the short way, its distance and
+  // height easing between the two. Writes the pose into `pos` and `quat`.
+  private swing(fromPos: THREE.Vector3, fromLook: THREE.Vector3, pos: THREE.Vector3, playerPos: THREE.Vector3, u: number, quat: THREE.Quaternion): void {
+    const toLook = pos.clone().addScaledVector(new THREE.Vector3(0, 0, -1).applyQuaternion(quat), pos.distanceTo(playerPos));
+    const a = fromPos.clone().sub(fromLook), b = pos.clone().sub(toLook);
+    const yawA = Math.atan2(a.x, a.z), yawB = Math.atan2(b.x, b.z);
+    const turn = Math.atan2(Math.sin(yawB - yawA), Math.cos(yawB - yawA));
+    const yaw = yawA + turn * u;
+    const flat = THREE.MathUtils.lerp(Math.hypot(a.x, a.z), Math.hypot(b.x, b.z), u);
+    const look = fromLook.clone().lerp(toLook, u);
+    pos.set(look.x + Math.sin(yaw) * flat, look.y + THREE.MathUtils.lerp(a.y, b.y, u), look.z + Math.cos(yaw) * flat);
+    quat.setFromRotationMatrix(new THREE.Matrix4().lookAt(pos, look, new THREE.Vector3(0, 1, 0)));
   }
 
   // Direction the player aims, independent of camera shake and third-person offset.

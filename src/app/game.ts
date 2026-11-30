@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { signal } from '@preact/signals';
+import { effect, signal } from '@preact/signals';
 import { Assets } from './assets';
 import { Input } from './input';
 import { GameClock } from './clock';
@@ -44,6 +44,7 @@ import { installDebug } from './debug';
 import { Net } from '../net/net';
 import type { Enemy } from '../combat/enemies';
 import { AWAY_SPAWNS, CITY_ORIGIN, awayAt } from '../world/atlas';
+import { PlaceTitles, placeTitle } from './places';
 
 // `?debug&region=city` starts a run in the city ward, at the station plaza,
 // past the end of the pass road; the ward builds at once round the player.
@@ -58,7 +59,13 @@ export const hud = {
   hurt: signal(0),
   fps: signal(0),
   camera: signal<CameraMode>('top'),
+  // A stage of the journey walked into, lettered large across the top (src/app/places.ts).
+  place: placeTitle,
+  // A run is arriving: the camera glides down from the title and the HUD's edges wait for it to land.
+  arriving: signal(false),
 };
+// How long the camera takes to come down from the title's orbit into the player's view.
+const ARRIVE_SECONDS = 1.8;
 let toastId = 0;
 export function toast(text: string, tone: 'info' | 'good' | 'bad' = 'info'): void {
   const id = ++toastId;
@@ -123,6 +130,7 @@ export class Game {
   // The online room, while the player is in one.
   net: Net | null = null;
   private titleOrbit = 0;
+  private places = new PlaceTitles();
   private fpsAcc = 0;
   private fpsN = 0;
   private raycaster = new THREE.Raycaster();
@@ -188,8 +196,15 @@ export class Game {
     installDebug(this);
     this.ready = true;
     setState({ kind: 'title' });
+    // Leaving the title for play (a run, a room, the rooftop) is an arrival.
+    // Said as the state changes, before the HUD first draws.
+    let was = appState.value.kind;
+    effect(() => { const now = appState.value.kind; if (was === 'title' && worldRuns.value) this.arrive(); was = now; });
     this.renderer.gl.setAnimationLoop(() => this.frame());
   }
+
+  // What the title's slow orbit looks down at: the courtyard, or the city's plaza.
+  private titleLook(): THREE.Vector3 { return (DEBUG_REGION === 'city' ? CITY_ORIGIN.clone() : new THREE.Vector3()).add(new THREE.Vector3(0, 1.5, 0)); }
 
   // Where a run starts: the courtyard, or the station plaza for `?debug&region=city`.
   private home(): THREE.Vector3 { return DEBUG_REGION === 'city' ? AWAY_SPAWNS['city:plaza']!.clone() : SPAWN.courtyard.clone(); }
@@ -276,6 +291,7 @@ export class Game {
     this.book.preview.value = null;
     this.player.teleport(this.home());
     this.cam.yaw = 0;
+    this.places.reset();
     if (opts.skipTutorial || DEBUG_REGION === 'city') {
       this.tutorial.skip();
       setState({ kind: 'explore' });
@@ -284,6 +300,17 @@ export class Game {
       this.tutorial.start();
     }
     this.requestLock();
+  }
+
+  // A run leaves the title: the camera comes down from the orbit it was
+  // holding, the HUD's edges wait for it, and the stage is named as it lands.
+  // The tutorial's own banner names the Academy, so a tutorial run starts with it said.
+  private arrive(): void {
+    this.cam.arrive(ARRIVE_SECONDS, this.titleLook());
+    hud.arriving.value = true;
+    this.places.reset();
+    const here = this.world.areaAt(this.player.position);
+    if (here && appState.value.kind === 'tutorial') this.places.mark(here.id);
   }
 
   // The player went down in the ward: they get up in the station plaza, not back in the yard.
@@ -379,10 +406,10 @@ export class Game {
     if (st.kind === 'title' || st.kind === 'boot') {
       // A slow orbit over the compound, looking down at the courtyard.
       this.titleOrbit += raw * 0.035;
-      const inCity = DEBUG_REGION === 'city', r = inCity ? 52 : 36, o = inCity ? CITY_ORIGIN : new THREE.Vector3();
+      const inCity = DEBUG_REGION === 'city', r = inCity ? 52 : 36, o = this.titleLook();
       const c = this.renderer.camera;
-      c.position.set(o.x + Math.cos(this.titleOrbit) * r, o.y + (inCity ? 30 : 15) + Math.sin(this.titleOrbit * 0.7) * 2, o.z + Math.sin(this.titleOrbit) * r);
-      c.lookAt(o.x, o.y + 1.5, o.z);
+      c.position.set(o.x + Math.cos(this.titleOrbit) * r, o.y - 1.5 + (inCity ? 30 : 15) + Math.sin(this.titleOrbit * 0.7) * 2, o.z + Math.sin(this.titleOrbit) * r);
+      c.lookAt(o);
       c.fov = 52;
       c.updateProjectionMatrix();
       this.avatar.root.visible = false;
@@ -463,6 +490,10 @@ export class Game {
 
     const zone = this.world.zoneAt(this.player.position);
     if (zone?.id !== hud.zone.value?.id) hud.zone.value = zone;
+    // The arrival ends when the camera lands, however long the frames took.
+    if (hud.arriving.value && !this.cam.easing) hud.arriving.value = false;
+    // A fight, a drill or the trial has the page; a stage walked into meanwhile is named once it ends.
+    this.places.update(raw, this.world.areaAt(this.player.position), !worldRuns.value || st.kind === 'cinematic' || hud.arriving.value || this.inScene);
     this.updateInteract();
     this.renderer.setChroma(this.combat.chromaAmount());
     // A dash draws speed lines along it, as a panel would.

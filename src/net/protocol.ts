@@ -9,7 +9,7 @@ import type { GestureVariant } from '../mastery/mastery';
 export const RULES = rulesJson as {
   maxPlayers: number; defaultRoom: string; tickHz: number; sendHz: number; interpMs: number; maxHp: number;
   respawnSeconds: number; spawnProtectSeconds: number; hitTimeoutMs: number; maxHitDamage: number; maxHitRange: number;
-  // A bare-hand blow (src/combat/melee.ts): how far apart the two may stand,
+  // A bare-hand blow (src/combat/fight.ts): how far apart the two may stand,
   // the most one blow may deal, and how many blows a second a player may throw.
   melee: { range: number; maxDamage: number; blowsPerSecond: number };
   reconnectGraceSeconds: number; spawns: [number, number, number][];

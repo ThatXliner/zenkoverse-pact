@@ -10,7 +10,7 @@ import { Eyes } from '../eyes/eyes';
 import type { EyeId } from '../eyes/registry';
 import type { TechniqueId } from '../techniques/kit';
 import { RULES } from '../net/protocol';
-import { MELEE, type MeleeWeight } from './melee';
+import { FIGHT, type MeleeWeight } from './rules';
 
 export const combatUi = {
   hp: signal(1),
@@ -61,11 +61,12 @@ export class Combat {
     return Math.max(0, low - 0.6) * 0.012 + (this.game.clock.frozen ? 0.004 : 0);
   }
 
-  // A bare-hand blow (`melee`, src/combat/melee.ts) sets its own catch
-  // (`stop`), may go through a field's reinforcement (`pierce`) and carry
-  // extra posture damage to a boss (`poise`), letters its own word and
-  // colour on a heavy hit, and trains no Technique.
-  hitEnemy(e: Enemy, amount: number, opts: { from?: THREE.Vector3; knock?: number; lift?: number; kind?: 'kinetic' | 'cold' | 'pulse' | 'resonance' | 'cut' | 'heat' | 'shock'; heavy?: boolean; stagger?: boolean; melee?: MeleeWeight; stop?: number; pierce?: boolean; poise?: number; word?: string; color?: number; tick?: boolean; sound?: CueName } = {}): number {
+  // A bare-hand blow (`melee`, src/combat/fight.ts) sets its own catch
+  // (`stop`) and the `hitstun` it deals in combat frames, may go through a
+  // field's reinforcement (`pierce`) and carry extra posture damage to a
+  // boss (`poise`), letters its own word and colour on a heavy hit, and
+  // trains no Technique.
+  hitEnemy(e: Enemy, amount: number, opts: { from?: THREE.Vector3; knock?: number; lift?: number; kind?: 'kinetic' | 'cold' | 'pulse' | 'resonance' | 'cut' | 'heat' | 'shock'; heavy?: boolean; stagger?: boolean; melee?: MeleeWeight; hitstun?: number; stop?: number; pierce?: boolean; poise?: number; word?: string; color?: number; tick?: boolean; sound?: CueName } = {}): number {
     const g = this.game;
     // A Wager's harder strike, on the blows of the cast that declared it (src/techniques/wagers.ts).
     const wager = g.techniques.wagers.boost;
@@ -76,7 +77,7 @@ export class Combat {
     const eye = this.eyes.dealt(e);
     m *= eye.mult;
     const final = Math.round(amount * m);
-    e.hurt(final, { from: opts.from, knock: opts.knock, lift: opts.lift, stagger: eye.stagger || opts.stagger, melee: opts.melee, poise: opts.poise });
+    e.hurt(final, { from: opts.from, knock: opts.knock, lift: opts.lift, stagger: eye.stagger || opts.stagger, melee: opts.melee, hitstun: opts.hitstun, poise: opts.poise });
     this.eyes.landed(e, final);
     g.drills.struck(e, final);
     this.quiet = 0;
@@ -131,9 +132,9 @@ export class Combat {
     if (g.aura.guardBroken > 0 && !opts.self) a *= 1 + AURA.guardBreak.taken;
     if (!opts.self && !opts.pierce) a *= g.aura.reinforce;
     if (a <= 0) return 0;
-    if (opts.pierce && g.aura.reinforce < 1) g.aura.guardBroken = Math.max(g.aura.guardBroken, MELEE.aura.guard);
+    if (opts.pierce && g.aura.reinforce < 1) g.aura.guardBroken = Math.max(g.aura.guardBroken, FIGHT.aura.guard);
     // A blow taken before the player's own lands knocks it aside.
-    if (!opts.self) g.melee.struck();
+    if (!opts.self) g.fight.struck();
     this.quiet = 0;
     if (g.net) { if (!opts.pvp) g.net.selfDamage(a); }
     else { this.hp = Math.max(0, this.hp - a); combatUi.hp.value = this.hp / this.maxHp; }

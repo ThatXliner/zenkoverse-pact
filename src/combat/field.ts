@@ -181,7 +181,7 @@ export class AuraField {
     this.pool = Math.max(0, this.pool - share);
   }
 
-  // Aura drawn into one blow (src/combat/melee.ts): `share` of the pool, or
+  // Aura drawn into one blow (src/combat/fight.ts): `share` of the pool, or
   // of an open field's time. Unlike an expansion it needs only that much,
   // not a full pool, and a pool it leaves short refills as after any field.
   canDraw(share: number): boolean { return this.open ? this.left >= share * this.holds : this.pool + 1e-6 >= share; }

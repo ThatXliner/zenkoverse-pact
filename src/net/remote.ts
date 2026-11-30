@@ -8,7 +8,7 @@ import { KITS } from '../techniques/techniques';
 import { EyeMark } from '../eyes/mark';
 import { eyeFromCode } from '../eyes/registry';
 import { BLOW_MOVES } from '../combat/moves';
-import type { MeleeWeight } from '../combat/melee';
+import type { MeleeWeight } from '../combat/rules';
 
 // Each seat in a room has a suit colour and a look, the same on every screen.
 export const SEAT_SUITS = [0x2a4a9e, 0xb3263a, 0x1f8a80, 0xd98a1c, 0x6a3fa0, 0x3f8f3a, 0x3a3d48, 0xc0407e];

@@ -11,7 +11,7 @@ import { ATTACKS, inAttack, markOrigin, reachOf, type AttackDef } from './attack
 import { DANGER, Echo, Fuse, GHOST } from './bosses';
 import { kindle } from '../techniques/ignition';
 import type { Mark } from '../techniques/mark';
-import type { MeleeWeight } from './melee';
+import { FIGHT, type MeleeWeight } from './rules';
 
 // 'rival' is another player in an online room (src/net/remote.ts): no AI, its
 // body follows the network and its hits go to the server.
@@ -61,14 +61,6 @@ const THAW = 1;
 // blows still push it, but neither throw it down again nor stagger it, so
 // knockdowns can't be chained into a lock any more than freezes can.
 const STEADY = 1.5;
-// Bare-hand blows in a row (src/combat/melee.ts), on the freezes' pattern:
-// the first FLINCH_CHAIN flinch the body, the rest it fights through, until
-// FLINCH_FADES seconds pass without one. A light blow does not stop a
-// wind-up past its glint. So a combo opens a body, it never holds one.
-const FLINCH_CHAIN = 3;
-const FLINCH_FADES = 1.6;
-// Once the chain is spent the body swings back within this many seconds.
-const FLINCH_COUNTER = 0.35;
 const POISE_DECAY = 14;
 // How far the Enforcer wants to stand from the player when he pours.
 const POUR_RANGE = 5;
@@ -98,7 +90,7 @@ class HealthBar {
   dispose(): void { this.back.removeFromParent(); this.fill.removeFromParent(); }
 }
 
-type State = 'idle' | 'chase' | 'windup' | 'strike' | 'recover' | 'stagger' | 'knocked' | 'dead' | 'cast';
+type State = 'idle' | 'chase' | 'windup' | 'strike' | 'recover' | 'stagger' | 'hitstun' | 'knocked' | 'dead' | 'cast';
 
 export class Enemy {
   readonly avatar: Avatar;
@@ -128,9 +120,12 @@ export class Enemy {
   private thaw = 0;
   // Counts down from STEADY when the body gets up from a knockdown.
   steady = 0;
-  // Bare-hand flinches in the current chain, and seconds since the last blow in it.
-  private flinch = 0;
-  private sinceFlinch = 0;
+  // Bare-hand hitstun (src/combat/fight.ts), in combat frames: what is left
+  // of it, the combo it belongs to, and the frames after a burst in which
+  // bare hands pass through this body.
+  hitstun = 0;
+  evade = 0;
+  readonly combo = { hits: 0, stun: 0, damage: 0 };
   // Seconds left giving ground before a blow it saw gathering.
   private wary = 0;
   readonly def: EnemyDef;
@@ -211,12 +206,11 @@ export class Enemy {
   get isBoss(): boolean { return !!this.def.boss; }
   center(): THREE.Vector3 { return this.position.clone().add(new THREE.Vector3(0, this.height * 0.55, 0)); }
 
-  // `melee` is a bare-hand blow's weight: it runs the flinch chain. `poise`
-  // is extra posture damage for a boss, as a share of `amount`.
-  hurt(amount: number, opts: { from?: THREE.Vector3; knock?: number; lift?: number; stagger?: boolean; melee?: MeleeWeight; poise?: number } = {}): void {
+  // `melee` is a bare-hand blow's weight, with the `hitstun` it deals in
+  // combat frames (0: none). `poise` is extra posture damage for a boss, as a share of `amount`.
+  hurt(amount: number, opts: { from?: THREE.Vector3; knock?: number; lift?: number; stagger?: boolean; melee?: MeleeWeight; hitstun?: number; poise?: number } = {}): void {
     if (!this.alive) return;
     if (this.run?.stops) this.caught();
-    if (opts.melee && this.def.ai !== 'dummy' && !this.flinches(opts.melee)) opts = { ...opts, stagger: false, knock: Math.min(opts.knock ?? 0, 2) };
     this.hp -= amount;
     this.damageTaken += amount;
     this.avatar.flash(1.2);
@@ -240,6 +234,15 @@ export class Enemy {
       this.setState('stagger');
       this.avatar.playOneShot('Hit_Chest');
       this.game.vfx.glint(this.center().add(new THREE.Vector3(0, 0.5, 0)), 0.7, 0.3);
+      return;
+    }
+    if (opts.melee) {
+      // A bare hand pushes the body back and holds it for the blow's frames:
+      // no knockdown, hitstun is the only lockout.
+      this.velocity.addScaledVector(away, knock);
+      this.velocity.y += (opts.lift ?? 0) * (this.grounded ? 1 : 0.5);
+      if (opts.hitstun) { this.setState('hitstun'); this.avatar.playOneShot(knock > 4 ? 'Hit_Head' : 'Hit_Chest'); }
+      if (this.hp <= 0) this.die();
       return;
     }
     if (knock > 0) {
@@ -274,13 +277,35 @@ export class Enemy {
     this.game.physics.world.removeRigidBody(this.body);
   }
 
-  // One more bare-hand blow in the chain: whether it flinches the body.
-  private flinches(w: MeleeWeight): boolean {
-    this.sinceFlinch = 0;
-    if (w === 'light' && this.state === 'windup' && this.committed) return false;
-    if (this.flinch >= FLINCH_CHAIN) return false;
-    if (++this.flinch >= FLINCH_CHAIN) this.attackCd = Math.min(this.attackCd, FLINCH_COUNTER);
-    return true;
+  // Past the glint of its wind-up: a light blow does not stop it.
+  get committedWindup(): boolean { return this.state === 'windup' && this.committed; }
+
+  // One more hit in the combo, dealing `damage` and `frames` of hitstun toward its cap.
+  comboHit(damage: number, frames: number): void {
+    this.combo.hits++;
+    this.combo.damage += damage;
+    if (frames > 0) { this.hitstun = frames; this.combo.stun += frames; }
+  }
+
+  // The combo hit its cap: the body is out of hitstun, shoved clear at
+  // `push`, untouchable by bare hands for a moment, and swings back at once.
+  burst(push: THREE.Vector3): void {
+    this.hitstun = 0;
+    this.combo.hits = this.combo.stun = this.combo.damage = 0;
+    this.evade = FIGHT.burstFrames;
+    this.velocity.x = push.x; this.velocity.z = push.z;
+    if (this.alive && this.state === 'hitstun') { this.setState('chase'); this.attackCd = 0; }
+  }
+
+  // One fixed combat frame (src/combat/fight.ts), before any blow in it
+  // lands: hitstun counts down, and on the frame after it runs out the body
+  // is free and its combo is over. So `n` frames of hitstun hold it for the
+  // `n` frames after the hit.
+  fightFrame(): void {
+    if (this.evade > 0) this.evade--;
+    if (this.hitstun > 0) { this.hitstun--; return; }
+    if (this.state === 'hitstun' && this.alive) this.setState('chase');
+    if (this.combo.hits) this.combo.hits = this.combo.stun = this.combo.damage = 0;
   }
 
   // A heavy blow gathering in front of this body: one that can swing first
@@ -412,7 +437,6 @@ export class Enemy {
     this.locked = Math.max(0, this.locked - dt);
     this.steady = Math.max(0, this.steady - dt);
     this.wary = Math.max(0, this.wary - dt);
-    if ((this.sinceFlinch += dt) > FLINCH_FADES) this.flinch = 0;
     this.guardBroken = Math.max(0, this.guardBroken - dt);
     this.resonance = Math.max(0, this.resonance - dt * 0.5);
     this.slow = THREE.MathUtils.lerp(this.slow, 1, 1 - Math.exp(-1.5 * dt));
@@ -471,6 +495,9 @@ export class Enemy {
         case 'stagger':
           if (this.t > 0.45) this.setState('chase');
           break;
+        case 'hitstun':
+          // Held by the fight's frames; it lets go in fightFrame.
+          break;
         case 'knocked':
           if (this.grounded && this.t > 0.6 && Math.hypot(this.velocity.x, this.velocity.z) < 1) { this.setState('recover'); this.steady = STEADY; }
           break;
@@ -482,7 +509,7 @@ export class Enemy {
       }
     }
     this.foresee(sensed && !this.run && this.state === 'chase' && this.locked <= 0 && def.ai !== 'dummy' && this.attackCd < AURA.sense.lead && dist <= reachOf(atk) + 1.5);
-    if (this.state === 'knocked') {
+    if (this.state === 'knocked' || this.state === 'hitstun') {
       // Thrown: no footing in the air, and on the ground a skid that the
       // feet fight with steps until it stops, rather than a glide.
       const v = Math.hypot(this.velocity.x, this.velocity.z);

@@ -1,7 +1,7 @@
 import type { Game } from '../app/game';
 import type { Enemy } from '../combat/enemies';
 import type { TechniqueId } from '../techniques/kit';
-import { EYES, EYE_SIDE, loadInstalled, saveInstalled, type EyeId, type Installed } from './registry';
+import { EYES, loadInstalled, saveInstalled, type EyeId, type Installed } from './registry';
 import { EyeMark } from './mark';
 import { HorizonSight } from './horizon';
 import { ThreadSight } from './thread';
@@ -12,13 +12,11 @@ import { eyeUi } from './ui';
 
 // The installed Eye: which one, kept across sessions since an installed Eye
 // is permanent; its sight while the world runs; its mark on the player's
-// body, which every screen draws (online it rides the player's state); and
-// in first person the frame on the side whose natural eye was given up.
+// body, which every screen draws (online it rides the player's state).
 export class Eyes {
   private installed: Installed | null;
   private sight: Sight | null = null;
   private mark: EyeMark;
-  private frame = 0;
   private installs = 0;
 
   constructor(private game: Game) {
@@ -37,7 +35,6 @@ export class Eyes {
     this.installed = { id, vault: id === 'vault' ? vault : null };
     saveInstalled(this.installed);
     this.apply();
-    this.frame = 0;
     eyeUi.installing.value = { id, n: ++this.installs };
     this.game.audio.play('eye.install');
     return true;
@@ -63,14 +60,8 @@ export class Eyes {
     eyeUi.id.value = this.id;
   }
 
-  update(dt: number, raw: number): void {
-    const g = this.game;
+  update(dt: number): void {
     this.sight?.update(dt);
-    // First person: the side the Eye looks from is framed apart. It eases in
-    // once the installation has played.
-    const want = this.id && g.cam.isFirst && !g.cam.inShot && !eyeUi.installing.value ? 1 : 0;
-    this.frame += (want - this.frame) * (1 - Math.exp(-(want ? 2.2 : 8) * raw));
-    g.renderer.eyeView(EYE_SIDE === 'right' ? 1 : -1, this.id ? EYES[this.id].color : 0, this.frame);
   }
 
   dealt(e: Enemy): { mult: number; stagger?: boolean } { return this.sight?.dealt?.(e) ?? NO_EFFECT; }

@@ -137,6 +137,19 @@ for (const [spawn, label] of [['tarn', 'The pass road'], ['busstop', 'The outski
   const ok = await page.waitForFunction((l) => document.querySelector('.place-title .en')?.textContent === l, label, { timeout: 30000 }).then(() => true, () => false);
   check(ok, `at the ${spawn}: "${label}"`);
 }
+// The bus stop is a smaller place inside the outskirts: its caption waits
+// under the compass until the stage's name has gone, so the two never stack.
+await sample(true);
+await page.waitForFunction(() => !document.querySelector('.place-title'), null, { timeout: 10000 }).catch(() => {});
+await sleep(900);
+await sample(false);
+{
+  const f = await frames();
+  const both = f.filter((x) => x.place && x.zone);
+  check(both.length === 0, `no frame shows a stage's name and a caption together (${both.length})`);
+  const after = f.filter((x) => !x.place).map((x) => x.zone).find(Boolean);
+  check(after === 'Bus stop', `once the name has gone, the caption says where in it (${after ?? 'nothing'})`);
+}
 
 console.log('\na cutscene gives the HUD back one edge at a time');
 await page.evaluate(() => { window.game.teleport('courtyard'); });
@@ -175,6 +188,35 @@ await page.evaluate(() => { window.__anchor = null; });
   check(rise > 0.5, `Space jumps (${rise.toFixed(2)} m)`);
   check(bodyRise > 20, `the body rises ${bodyRise.toFixed(0)} px on the page`);
   check(groundDrift < 3, `the ground beside it moves ${groundDrift.toFixed(1)} px through the jump and the landing`);
+}
+
+console.log('\nthe yard dummy\'s frame-data card stands clear of the player');
+// Round the dummy with real keys, from its east side to its west: every
+// frame, the card must cover none of the player's feet, middle or head.
+await page.evaluate(() => { const g = window.game; g.teleport([-14.6, 0, 6.8]); g.camera('top'); });
+await sleep(1200);
+const watchCard = (ms) => page.evaluate((ms) => new Promise((done) => {
+  const out = [], t0 = performance.now();
+  const tick = () => {
+    const g = window.game.game, cam = g.renderer.camera, el = document.querySelector('.frame-card');
+    if (el) {
+      const r = el.getBoundingClientRect(), p = g.player.position;
+      const pt = (up) => { const v = p.clone().setY(p.y + up).project(cam); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; };
+      out.push({ side: el.classList.contains('left') ? 'left' : 'right', card: [r.left, r.top, r.right, r.bottom], body: [pt(0.1), pt(0.9), pt(1.7)] });
+    }
+    if (performance.now() - t0 < ms) requestAnimationFrame(tick); else done(out);
+  };
+  requestAnimationFrame(tick);
+}), ms);
+const round = watchCard(4200);
+for (const [key, ms] of [['KeyS', 700], ['KeyA', 1900], ['KeyW', 700]]) { await page.keyboard.down(key); await sleep(ms); await page.keyboard.up(key); }
+{
+  const f = await round;
+  const inside = (c, [x, y]) => x > c[0] - 4 && x < c[2] + 4 && y > c[1] - 4 && y < c[3] + 4;
+  const covered = f.filter((x) => x.body.some((b) => inside(x.card, b)));
+  check(f.length > 60, `the card shows all the way round (${f.length} frames)`);
+  check(covered.length === 0, `it covers the player on ${covered.length} frames`);
+  check(f[0]?.side === 'left' && f.at(-1)?.side === 'right', `it stands west of the dummy while the player is east, and east once they are west (${f[0]?.side} to ${f.at(-1)?.side})`);
 }
 
 console.log('\nquitting to the title turns the page');

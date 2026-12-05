@@ -37,6 +37,8 @@ const SCENES = [
   { name: 'drill-run', js: `${fresh} g.teleport([6, 0, 3.2]); g.step(5); g.drill("field-reading"); g.step(120);` },
   { name: 'stone-prompt', js: `${fresh} g.teleport([6, 0, 3.2]); g.step(20);` },
   { name: 'place-title', js: `${fresh} g.teleport("road"); g.step(80);` },
+  // The Academy lettered as the run lands beside the yard dummy: its frame-data card keeps below the name.
+  { name: 'dummy-title', js: `${fresh} g.teleport([-16.5, 0, 10.6]); g.step(150);` },
   { name: 'fight', js: `${fresh} g.encounter("ancient"); g.step(30);` },
   // A Wager's open call with every part tuned: the longest slip there is.
   { name: 'wager-call', js: `${fresh} g.encounter("ancient"); g.step(30); ${wagerCall}` },
@@ -53,7 +55,7 @@ const SCENES = [
 ];
 
 // The HUD's regions, which must not touch one another or leave the window.
-const REGIONS = ['.captions', '.top-center .compass', '.place-title', '.boss', '.prompt', '.vitals', '.abilities', '.rt-strip', '.wager-call'];
+const REGIONS = ['.captions', '.top-center .compass', '.place-title', '.frame-card', '.boss', '.prompt', '.vitals', '.abilities', '.rt-strip', '.wager-call'];
 
 const browser = await chromium.launch({ channel: 'chrome', args: ['--use-angle=metal', '--ignore-gpu-blocklist'] });
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });

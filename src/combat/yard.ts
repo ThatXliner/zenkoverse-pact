@@ -14,14 +14,19 @@ import { FIGHT, type Timing } from './rules';
 export const DUMMY_AT = new THREE.Vector3(-17.5, 0, 6.8);
 // The card shows while the player stands this close.
 const NEAR = 7;
+// How far past the dummy, in fractions of the screen's width, the player
+// must cross on screen before the card moves to its other side.
+const SWAP = 0.03;
 // The dummy goes up within this many metres of the player, and down past `FAR`.
 const BUILD = 45;
 const FAR = 60;
 
 export interface FrameCard {
-  // Where it sits on the screen, in percent.
+  // Where it sits on the screen, in percent: the dummy's head.
   x: number;
   y: number;
+  // The side of the head it stands on: away from the player, so it never covers them.
+  side: 'left' | 'right';
   move: string | null;
   startup: number;
   active: number;
@@ -37,13 +42,15 @@ export interface FrameCard {
 
 export const yardUi = { card: signal<FrameCard | null>(null) };
 
-type Reading = Omit<FrameCard, 'x' | 'y'>;
+type Reading = Omit<FrameCard, 'x' | 'y' | 'side'>;
 const EMPTY: Reading = { move: null, startup: 0, active: 0, recovery: 0, onHit: null, hits: 0, scale: 1, stun: 0, cap: FIGHT.comboStunCap, burst: false };
 
 export class Yard {
   dummy: Enemy | null = null;
   private reading: Reading = EMPTY;
   private head = new THREE.Vector3();
+  private body = new THREE.Vector3();
+  private side: FrameCard['side'] = 'right';
 
   constructor(private game: Game) {}
 
@@ -85,7 +92,12 @@ export class Yard {
       const cam = g.renderer.camera;
       this.head.copy(d.position).add(new THREE.Vector3(0, d.height + 0.25, 0)).project(cam);
       if (this.head.z < 1 && Math.abs(this.head.x) < 1.1 && Math.abs(this.head.y) < 1.1) {
-        card = { ...this.reading, x: (this.head.x * 0.5 + 0.5) * 100, y: (-this.head.y * 0.5 + 0.5) * 100 };
+        this.body.copy(g.player.position).project(cam);
+        // Screen x runs -1 to 1, so SWAP of the width is twice that in these units.
+        const past = this.body.x - this.head.x;
+        if (past > 2 * SWAP) this.side = 'left';
+        else if (past < -2 * SWAP) this.side = 'right';
+        card = { ...this.reading, x: (this.head.x * 0.5 + 0.5) * 100, y: (-this.head.y * 0.5 + 0.5) * 100, side: this.side };
       }
     }
     if (card || yardUi.card.value) yardUi.card.value = card;

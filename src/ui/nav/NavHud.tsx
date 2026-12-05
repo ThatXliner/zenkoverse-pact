@@ -27,8 +27,9 @@ export function NavHud() {
 
 function TopCenter({ view }: { view: NavView }) {
   const zone = hud.zone.value;
-  // A stage lettered large across the page is not said again under the compass.
-  const named = hud.place.value?.id === zone?.id;
+  // While a stage is lettered large across the page, the caption under the
+  // compass waits, so two names never stack up there; it comes in after.
+  const named = hud.place.value !== null;
   return (
     <div class="top-center">
       <Compass view={view} />

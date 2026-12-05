@@ -63,7 +63,8 @@ body.top-view .hud { cursor: none; }
 .objective .skip-step:hover { color: var(--paper-ink); }
 
 /* The yard dummy's frame data: a small narration box pinned beside its head. */
-.frame-card { position: absolute; transform: translate(28px, -50%); display: grid; gap: 4px; min-width: 196px; padding: 8px 12px 9px 16px; background: var(--paper); color: var(--paper-ink); border: 2px solid var(--ink-line); box-shadow: 3px 3px 0 var(--ink-line); font-family: var(--sans); --bar: var(--paper-mute); }
+.frame-card { position: absolute; transform: translate(28px, -50%); transition: transform 0.18s var(--ease); display: grid; gap: 4px; min-width: 196px; padding: 8px 12px 9px 16px; background: var(--paper); color: var(--paper-ink); border: 2px solid var(--ink-line); box-shadow: 3px 3px 0 var(--ink-line); font-family: var(--sans); --bar: var(--paper-mute); }
+.frame-card.left { transform: translate(calc(-100% - 28px), -50%); }
 .frame-card::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 6px; background: radial-gradient(circle, var(--ink-line) 1.1px, transparent 1.4px) 0 0 / 4px 4px, color-mix(in oklab, var(--bar) 25%, var(--paper)); border-right: 1.5px solid var(--ink-line); }
 .frame-card .k { display: flex; align-items: baseline; gap: 6px; font-size: 10px; font-weight: 700; letter-spacing: 0.22em; text-transform: uppercase; color: var(--paper-mute); }
 .frame-card .k .jp { font-family: var(--brush); font-weight: 400; font-size: 12px; letter-spacing: 0.06em; color: var(--paper-ink); }

@@ -49,6 +49,7 @@ export function Hud({ game }: { game: Game }) {
   const blind = blinkUi.blind.value;
   const place = hud.place.value;
   const root = useRef<HTMLDivElement>(null);
+  const placeRef = useRef<HTMLDivElement>(null);
   useBottomBand(root, cut);
   return (
     <div ref={root} class={`hud ${cine ? 'letterbox' : ''} ${boss && !cut ? 'has-boss' : ''} ${hud.arriving.value ? 'arriving' : ''}`} style={{ '--c': c } as never}>
@@ -65,7 +66,7 @@ export function Hud({ game }: { game: Game }) {
       <ClashLayer game={game} />
       {boss && !cut && <div class="boss" style={{ '--c': hex(boss.color) } as never}><span class="n">{boss.name}</span><div class="track"><i style={{ width: `${boss.frac * 100}%` }} /></div></div>}
       {prompt && !cut && <div class="prompt"><kbd>{keyLabel('interact')}</kbd><span>{prompt.text}</span></div>}
-      {place && !cut && <div class="place-title" key={place.n} aria-live="polite"><span class="jp">{place.jp}</span><i class="rule" /><span class="en">{place.label}</span></div>}
+      {place && !cut && <div ref={placeRef} class="place-title" key={place.n} aria-live="polite"><span class="jp">{place.jp}</span><i class="rule" /><span class="en">{place.label}</span></div>}
       {ban && !cine && <div class="banner" key={ban.id}><div class="big jp">{ban.big}</div><div class="small">{ban.small}</div></div>}
       {title && <CutTitle key={title.id} title={title} />}
       {cine && <div class="skip">{keyLabel('jump').toUpperCase()} · SKIP</div>}
@@ -73,18 +74,29 @@ export function Hud({ game }: { game: Game }) {
         {combatUi.numbers.value.map((n) => n.word
           ? <span key={n.id} class={`sfx-word${n.big ? ' big' : ''}`} style={{ left: `${n.x}%`, top: `${n.y}%`, '--tilt': `${n.tilt}deg`, '--word-color': n.color }}>{n.text}</span>
           : <span key={n.id} class={`dmg-num${n.big ? ' big' : ''}`} style={{ left: `${n.x}%`, top: `${n.y}%`, color: n.color }}>{n.text}</span>)}
-        {!cut && yardUi.card.value && <FrameData card={yardUi.card.value} />}
+        {!cut && yardUi.card.value && <FrameData card={yardUi.card.value} below={place ? placeRef.current?.getBoundingClientRect().bottom ?? null : null} />}
         {!cut && declareUi.value.map((s) => <span key={s.id} class={`declare${s.small ? ' small' : ''}${s.wager ? ' wager' : ''}`} style={{ left: `${s.x}%`, top: `${s.y}%`, '--word-color': s.color } as never}>「{s.text}」</span>)}
       </div>
     </div>
   );
 }
 
-// The yard dummy's card, beside its head: the last blow thrown at it, frame by frame.
-function FrameData({ card }: { card: FrameCard }) {
+// The height kept clear at the foot of the page for the vitals and the Abilities.
+const BOTTOM_BAND = 130;
+
+// The yard dummy's card, beside its head on the side away from the player:
+// the last blow thrown at it, frame by frame. While a place's name is
+// lettered across the top, the card keeps below it (`below`, in pixels).
+function FrameData({ card, below }: { card: FrameCard; below: number | null }) {
   const sign = (n: number) => (n > 0 ? `+${n}` : String(n));
+  const ref = useRef<HTMLDivElement>(null);
+  const half = (ref.current?.offsetHeight ?? 110) / 2;
+  const top = below === null ? 70 : below + 12 + half;
+  // A short window has no room under the name: the card waits for it to go.
+  if (top + half > innerHeight - BOTTOM_BAND) return null;
+  const x = card.side === 'right' ? `min(${card.x}%, calc(100% - 250px))` : `max(${card.x}%, 250px)`;
   return (
-    <div class="frame-card" style={{ left: `min(${card.x}%, calc(100% - 250px))`, top: `clamp(70px, ${card.y}%, calc(100% - 70px))` }}>
+    <div ref={ref} class={`frame-card ${card.side}`} style={{ left: x, top: `clamp(${top}px, ${card.y}%, calc(100% - 70px))` }}>
       <span class="k"><b class="jp">稽古</b>Frame data</span>
       {card.move === null ? <span class="t quiet">Hit the dummy</span> : <>
         <span class="t">{card.move}</span>

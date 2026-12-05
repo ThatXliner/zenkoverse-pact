@@ -20,6 +20,15 @@ import { nearest } from './valleyPlan';
 const BUDGET_MS = 3;
 // A point this close to a region's bounds counts as inside them.
 const EDGE = 2;
+// How gently the light turns from one stage to the next, in metres: across a
+// border between two stages it is half and half on the line and 98% the near
+// one's 16 m back from it. A stage inside another fades in over its last few metres.
+const STAGE_SOFT = 8;
+const STAGE_OVER = 6;
+
+// A stage of the journey as the light reads it: its box on the ground, and
+// how much of its light reaches the player this frame (src/render/env.ts).
+interface Stage { id: string; x0: number; x1: number; z0: number; z1: number; over: boolean; depth: number; w: number }
 
 type State = 'building' | 'standing' | 'hidden';
 
@@ -216,6 +225,39 @@ export class Regions {
     if (h && !h.general) return h;
     for (const s of this.standing()) if (s.def.id !== 'home') for (const z of s.zones) if (z.general && inside(z, p)) return z;
     return h;
+  }
+
+  // How much each stage's light reaches `p`, from boxes known before
+  // anything is built, so the light never waits on streaming. The home
+  // region's stages are its own `area` zones; each away region is one stage,
+  // its bounds. Open stages share the light by how deep `p` stands in each
+  // (a soft maximum, so it turns gradually across a border and every step
+  // of the walk moves it a little); a stage inside another (the Academy in
+  // the valley) is laid over by how far `p` is inside it.
+  stagesAt(p: THREE.Vector3): readonly Stage[] {
+    const all = this.stages ??= this.stageBoxes();
+    let deepest = -Infinity;
+    for (const s of all) {
+      s.depth = Math.min(p.x - s.x0, s.x1 - p.x, p.z - s.z0, s.z1 - p.z);
+      if (!s.over) deepest = Math.max(deepest, s.depth);
+    }
+    let sum = 0;
+    for (const s of all) if (!s.over) { s.w = Math.exp((s.depth - deepest) / STAGE_SOFT); sum += s.w; }
+    for (const s of all) s.w = s.over ? THREE.MathUtils.smoothstep(s.depth, -STAGE_OVER, STAGE_OVER) : s.w / sum;
+    return all;
+  }
+
+  private stages: Stage[] | null = null;
+  private stageBoxes(): Stage[] {
+    const boxes = [
+      ...this.home.zones.filter((z) => z.area).map((z) => ({ id: z.id, x0: z.min.x, x1: z.max.x, z0: z.min.z, z1: z.max.z })),
+      ...this.defs.filter((d) => d.id !== 'home').map((d) => ({ id: d.id, x0: d.bounds.x0 + d.origin.x, x1: d.bounds.x1 + d.origin.x, z0: d.bounds.z0 + d.origin.z, z1: d.bounds.z1 + d.origin.z })),
+    ];
+    const within = (a: typeof boxes[number], b: typeof boxes[number]) => a !== b && a.x0 >= b.x0 && a.x1 <= b.x1 && a.z0 >= b.z0 && a.z1 <= b.z1;
+    // Larger first, so a stage inside a stage inside another is laid over last.
+    return boxes
+      .map((b) => ({ ...b, over: boxes.some((o) => within(b, o)), depth: 0, w: 0 }))
+      .sort((a, b) => (b.x1 - b.x0) * (b.z1 - b.z0) - (a.x1 - a.x0) * (a.z1 - a.z0));
   }
 
   // The stage of the journey `p` stands in: the smallest `area` zone round

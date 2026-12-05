@@ -428,7 +428,7 @@ export class Game {
 
     this.world.update(this.clock.time, raw, this.player.position, this.renderer.camera);
     this.waypoints.update(raw, this.clock.time);
-    this.env.update(this.renderer.camera, this.clock.time);
+    this.env.update(this.renderer.camera, this.clock.time, this.world.stagesAt(this.player.position));
     this.renderer.render(raw);
     this.input.endFrame();
 

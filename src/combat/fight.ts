@@ -5,11 +5,12 @@ import type { Enemy } from './enemies';
 import { hasArea } from './field';
 import { damageProp } from '../techniques/kits/shared';
 import type { CueName } from '../audio/cues';
-import { FIGHT, advantage, comboScale, timing, type MoveDef, type MoveName, type Timing } from './rules';
+import { FIGHT, advantage, comboScale, stunOf, timing, type MoveDef, type MoveName, type Timing } from './rules';
 
 // Bare hands, on the rules in src/combat/rules.ts (issue #114). R is the
-// light: out on frame 1, and pressed again it chains jab, cross, hook. X is
-// the heavy, the aura strike, with a windup worth reacting to. A direction
+// light: a short windup, and pressed again it chains jab, cross, hook, the
+// next blow coming straight out of one that landed. X is the heavy, the aura
+// strike, with a windup worth reacting to. A direction
 // held toward the aim as R is pressed lunges the jab in; held away, the jab
 // steps back out. Every blow hits a cone along the aim, whichever way the
 // body is walking.
@@ -20,6 +21,10 @@ import { FIGHT, advantage, comboScale, timing, type MoveDef, type MoveName, type
 // lockout is hitstun, and only the one struck takes it: each hit stuns the
 // body for the blow's frames, a combo's hits each deal less, and once a combo
 // has dealt FIGHT.comboStunCap frames of stun the body bursts free.
+//
+// A Technique cast's windup shrugs off one light blow from an enemy
+// (FIGHT.castArmorHits): it takes the damage and still comes out. A heavy
+// blow, or one more, stops it.
 
 export const meleeUi = {
   // When an aura strike was refused for want of aura (Date.now()).
@@ -41,8 +46,10 @@ interface Blow { def: MoveDef; tm: Timing; frame: number; dir: THREE.Vector3; hi
 // `frame` is the blow's frame it connected on, `scale` the combo's share,
 // `stun` the hitstun it dealt, `adv` the frames the attacker is ahead after it.
 export interface BlowLog { blow: MoveName; target: string | null; amount: number; aura: number; t: number; tick: number; frame: number; scale: number; stun: number; hits: number; burst: boolean; adv: number | null }
-// A press waiting for the hands, and the move it chose when made.
-interface Press { kind: 'light' | 'heavy'; held: 'toward' | 'away' | null; left: number }
+// A press waiting for the hands, and the move it chose when made. One made
+// in the freeze of a blow of this player's landing (`waits`) keeps until
+// that blow is over, however long it runs.
+interface Press { kind: 'light' | 'heavy'; held: 'toward' | 'away' | null; left: number; waits: Blow | null }
 
 const INK = 0x17110c;
 const UP = new THREE.Vector3(0, 1, 0);
@@ -56,6 +63,8 @@ export class Fight {
   private queued: Press | null = null;
   private wasDashing = false;
   private acc = 0;
+  // The cast whose windup has taken blows, and how many.
+  private armour: { cast: object | null; hits: number } = { cast: null, hits: 0 };
   // Combat frames since the game began.
   tick = 0;
   // Where the body faces while a blow is out: the aim it was thrown along.
@@ -97,6 +106,22 @@ export class Fight {
   // A blow taken before this player's own comes out knocks it aside.
   struck(): void { if (this.blow && !this.blow.landed) this.cancel(); }
 
+  // An enemy's blow landed on this player (`heavy`: a slam, not a jab). In a
+  // Technique cast's windup the first light blow is taken on the armour and
+  // the cast comes out; a heavy one, or one more, stops it.
+  castStruck(heavy: boolean): void {
+    const g = this.game, c = g.techniques.current;
+    if (!c || c.fired) return;
+    if (this.armour.cast !== c) this.armour = { cast: c, hits: 0 };
+    if (!heavy && this.armour.hits < FIGHT.castArmorHits) {
+      this.armour.hits++;
+      // The armour shows as a glint on the chest: the blow went in and the hands kept going.
+      g.vfx.glint(g.player.position.clone().add(new THREE.Vector3(0, 1.3, 0)), 0.45, 0.2);
+      return;
+    }
+    g.techniques.interrupt();
+  }
+
   // Whether the hands are free for a blow.
   private free(): boolean {
     const g = this.game;
@@ -113,9 +138,11 @@ export class Fight {
     if (dashing && !this.wasDashing) this.cancel();
     this.wasDashing = dashing;
     if (inp.enabled && !g.cutscenes.active) {
-      if (inp.hit('punch')) this.queued = { kind: 'light', held: this.held(), left: FIGHT.bufferFrames };
+      // The freeze of a blow of this player's that just landed.
+      const waits = g.clock.frozen && this.blow && this.blow.hit.size > 0 ? this.blow : null;
+      if (inp.hit('punch')) this.queued = { kind: 'light', held: this.held(), left: FIGHT.bufferFrames, waits };
       if (inp.hit('strike')) {
-        if (this.canStrike) this.queued = { kind: 'heavy', held: this.held(), left: FIGHT.bufferFrames };
+        if (this.canStrike) this.queued = { kind: 'heavy', held: this.held(), left: FIGHT.bufferFrames, waits };
         else this.deny();
       }
     }
@@ -130,9 +157,11 @@ export class Fight {
     this.tick++;
     for (const e of this.game.targets()) e.fightFrame();
     if (!this.blow && this.chainLeft > 0) this.chainLeft--;
-    if (this.queued) {
-      if (this.tryStart(this.queued)) this.queued = null;
-      else if (--this.queued.left <= 0) this.queued = null;
+    const q = this.queued;
+    if (q) {
+      if (q.waits && q.waits !== this.blow) q.waits = null;
+      if (this.tryStart(q)) this.queued = null;
+      else if (!q.waits && --q.left <= 0) this.queued = null;
     }
     if (this.blow) this.advance(this.blow);
   }
@@ -152,7 +181,11 @@ export class Fight {
   }
 
   private tryStart(p: Press): boolean {
-    if (!this.free() || this.blow) return false;
+    if (!this.free()) return false;
+    const b = this.blow;
+    // A light that landed goes straight into the chain's next blow.
+    if (b && p.kind === 'light' && FIGHT.chainOnHit && b.def.kind === 'light' && b.hit.size > 0 && b.frame >= b.tm.startup) this.end(b);
+    if (this.blow) return false;
     if (p.kind === 'heavy') {
       if (!this.canStrike) { this.deny(); return true; }
       this.begin(FIGHT.moves.strike);
@@ -242,7 +275,7 @@ export class Fight {
     const scale = comboScale(e.combo.hits);
     const burst = e.combo.stun >= FIGHT.comboStunCap;
     // A light blow does not stop a committed wind-up; a boss runs on its posture.
-    const stun = burst || e.isBoss || (def.kind === 'light' && e.committedWindup) ? 0 : def.hitstun;
+    const stun = burst || e.isBoss || (def.kind === 'light' && e.committedWindup) ? 0 : stunOf(def);
     const amount = def.damage * scale * (e.isBoss ? FIGHT.bossShare : 1) * (1 + FIGHT.aura.layer * layer);
     const fist = this.fist(def.hand);
     const contact = e.center().lerp(fist, 0.35);

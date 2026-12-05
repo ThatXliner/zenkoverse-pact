@@ -632,7 +632,10 @@ export class Enemy {
     const c = this.center();
     if (inAttack(a, this.position, this.yaw, g.player.position)) {
       const dealt = g.combat.hurtPlayer(this.dmg * a.dmg, { from: c, kinetic: true });
-      if (dealt > 0) g.vfx.burst(g.player.position.clone().add(new THREE.Vector3(0, 1.1, 0)), a.heavy ? 10 : 5, 'spark', a.heavy ? 5 : 3.5, 0xfff0d0, fwd);
+      if (dealt > 0) {
+        g.vfx.burst(g.player.position.clone().add(new THREE.Vector3(0, 1.1, 0)), a.heavy ? 10 : 5, 'spark', a.heavy ? 5 : 3.5, 0xfff0d0, fwd);
+        g.fight.castStruck(!!a.heavy);
+      }
     }
     if (a.lunge) {
       this.lungeLeft = 0.16;

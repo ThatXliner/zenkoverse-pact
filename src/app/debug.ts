@@ -41,7 +41,7 @@ import { CUES, isCue, type Cue } from '../audio/cues';
 import type { EyeId } from '../eyes/registry';
 import { eyeUi } from '../eyes/ui';
 import { meleeUi, type BlowLog } from '../combat/fight';
-import { FIGHT, comboScale, timing } from '../combat/rules';
+import { FIGHT, blockstunOf, comboScale, stunOf, timing } from '../combat/rules';
 import { yardUi, type FrameCard } from '../combat/yard';
 import type { Enemy } from '../combat/enemies';
 
@@ -195,7 +195,8 @@ export interface FightView {
   bodies: BodyView[];
   dummy: BodyView | null;
   card: FrameCard | null;
-  moves: Record<string, { startup: number; active: number; recovery: number; total: number; hitstun: number; damage: number }>;
+  moves: Record<string, { startup: number; active: number; recovery: number; total: number; hitstun: number; blockstun: number; damage: number }>;
+  scales: { hitstun: number; blockstun: number; endLag: number; startup: number };
   scaleAt: number[];
   cap: number;
   remotes: { id: number; gesture: string | null; performing: boolean }[];
@@ -367,7 +368,8 @@ export function installDebug(game: Game): void {
         bodies: game.encounters.enemies.map(body),
         dummy: game.yard.dummy ? body(game.yard.dummy) : null,
         card: yardUi.card.value,
-        moves: Object.fromEntries(Object.values(FIGHT.moves).map((d) => [d.name, { ...timing(d), hitstun: d.hitstun, damage: d.damage }])),
+        moves: Object.fromEntries(Object.values(FIGHT.moves).map((d) => [d.name, { ...timing(d), hitstun: stunOf(d), blockstun: blockstunOf(d.damage), damage: d.damage }])),
+        scales: { hitstun: FIGHT.hitstunScale, blockstun: FIGHT.blockstunScale, endLag: FIGHT.endLagScale, startup: FIGHT.startupScale },
         scaleAt: Array.from({ length: 14 }, (_, i) => comboScale(i)),
         cap: FIGHT.comboStunCap,
         remotes: game.net ? [...game.net.remotes.values()].map((r) => ({ id: r.id, gesture: r.gestureKey, performing: r.avatar.performing })) : [],

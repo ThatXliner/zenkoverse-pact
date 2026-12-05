@@ -66,7 +66,7 @@ const at = {};
 for (const [spot, stage] of STAGES) {
   const { top, third } = await bothViews(spot);
   at[stage] = top.v;
-  check(top.stages[stage] > 0.99, `${spot} stands in the ${stage}'s light (${(top.stages[stage] * 100).toFixed(1)}%)`);
+  check(top.stages[stage] > 0.99, `${spot} stands in the light of the ${stage} (${(top.stages[stage] * 100).toFixed(1)}%)`);
   check(dist(top.v, third.v) < 1e-6, `${spot}: the top-down view and the one over the shoulder read the same light (apart by ${dist(top.v, third.v).toExponential(1)})`);
 }
 for (let i = 0; i < STAGES.length; i++) for (let j = i + 1; j < STAGES.length; j++) {

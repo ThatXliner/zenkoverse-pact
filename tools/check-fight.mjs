@@ -1,7 +1,12 @@
 #!/usr/bin/env node
 // Bare hands on the fight rules (src/combat/rules.ts, src/combat/fight.ts),
 // driven with real keys and the mouse, frame by frame on the fixed step:
-//   R is out on frame 1, and pressed again chains jab, cross, hook;
+//   R winds up for 3 frames, and pressed again chains jab, cross, hook;
+//   every light is -1 on hit (hitstun 0.6x, recovery 0.8x), and a block's stun
+//   (0.6x) is shorter than a hit's;
+//   a light that landed goes straight into the next one, so the chain combos;
+//   a press in the freeze of a hit waits it out: X pressed as a jab lands
+//   comes out when the jab ends, past the 6-frame buffer;
 //   X keeps its windup: nothing lands before frame 24, and it spends its share
 //   of the pool; with too little aura it does not fire and the HUD says so;
 //   a blow hits a cone along the aim, whichever way the feet walk: a body
@@ -10,12 +15,13 @@
 //   R held toward the aim lunges in and reaches a body a plain jab cannot;
 //   held away, the jab steps back out;
 //   each hit in a combo deals 8% less, down to 35%;
-//   once a combo has dealt 150 frames of hitstun the body bursts free, and
+//   once a combo has dealt 90 frames of hitstun the body bursts free, and
 //   bare hands pass through it for a moment;
 //   own moves never lock the player out: the feet walk through a windup, a
 //   dash or a cast drops a blow; hitstun is the only lockout;
 //   a boss takes less and runs on its posture; a light does not stop a committed wind-up;
-//   the yard dummy's card gives a blow's frames, and its "on hit" is the advantage measured live;
+//   a Technique cast's windup takes one enemy jab and still comes out; a slam stops it;
+//   the yard dummy's card gives a blow's frames, and its "on hit" is the advantage measured live (-1);
 //   online, B takes A's chain once each, scaled as A's screen scaled it.
 // It saves the dummy's card and frame strips of a chain and an aura strike.
 // Usage: node tools/check-fight.mjs [url] [--out captures/fight] [--port 4181] [--no-shots] [--offline-only]
@@ -92,18 +98,60 @@ const toScreen = (at) => api((g, at) => { const G = g.game, V = G.player.positio
 
 const rules = (await fight()).moves;
 
-// ------------------------------------------------------------- frame 1
-console.log('\nR: out on frame 1');
+// ------------------------------------------------------------- windup
+console.log('\nR: a 3-frame windup, -1 on hit');
 await fresh();
 await body([0, 0, 5.4]);
 {
   const t0 = (await fight()).tick;
   await tap('KeyR', 1);
+  const early = (await fight()).log.length;
+  await step(2);
   const f = await fight();
   const l = f.log.at(-1);
-  check(f.tick === t0 + 1, `one rendered frame at 60 Hz is one fight frame (${f.tick - t0})`);
-  check(l?.blow === 'jab' && l.target === 'thug' && l.frame === 1, `the jab lands on the frame after the press: ${l?.blow} on ${l?.target} at frame ${l?.frame}`);
-  check(rules.jab.startup === 1 && rules.cross.startup === 1 && rules.hook.startup === 1, `the rules give every light a startup of 1 (jab ${rules.jab.startup}, cross ${rules.cross.startup}, hook ${rules.hook.startup})`);
+  check(f.tick === t0 + 3, `one rendered frame at 60 Hz is one fight frame (${f.tick - t0} for 3)`);
+  check(early === f.log.length - 1 && l?.blow === 'jab' && l.target === 'thug' && l.frame === 3, `the jab lands on its third frame, not before: ${l?.blow} on ${l?.target} at frame ${l?.frame}`);
+  const lights = ['jab', 'cross', 'hook', 'lungeJab', 'backJab'];
+  check(lights.every((n) => rules[n].startup >= 3 && rules[n].startup <= 4), `every light winds up for 3 to 4 frames (${lights.map((n) => `${n} ${rules[n].startup}`).join(', ')})`);
+  const adv = lights.map((n) => rules[n].hitstun - (rules[n].total - rules[n].startup));
+  check(adv.every((a) => a === -1), `every light is -1 on hit from its first active frame (${lights.map((n, i) => `${n} ${adv[i]}`).join(', ')})`);
+  check(f.scales.hitstun === 0.6 && f.scales.blockstun === 0.6 && f.scales.endLag === 0.8, `hitstun ${f.scales.hitstun}x, blockstun ${f.scales.blockstun}x, end lag ${f.scales.endLag}x`);
+  check(Object.values(rules).every((m) => m.blockstun < m.hitstun), `a blocked blow stuns for less than a hit (${Object.entries(rules).map(([n, m]) => `${n} ${m.blockstun}/${m.hitstun}`).join(', ')})`);
+}
+
+console.log('\na press in the freeze of a hit waits it out');
+await fresh();
+await body([0, 0, 5.4]);
+await api((g) => { g.game.encounters.enemies[0].hp = 1e5; });
+{
+  // R lands the jab; R again in its freeze: the cross comes straight out of it.
+  await tap('KeyR', 3);
+  const frozen = await api((g) => g.game.clock.frozen);
+  const hit = await lastLog();
+  await page.keyboard.press('KeyR');
+  await ticks(1);
+  const f = await fight();
+  check(frozen && hit?.blow === 'jab' && hit.target === 'thug', `the jab landed and the game is in its freeze (${hit?.blow}, frozen ${frozen})`);
+  check(f.blow?.name === 'cross' && f.blow.frame === 1, `R pressed in the freeze throws the cross on the first frame after it (${f.blow?.name} frame ${f.blow?.frame})`);
+  await ticks(rules.cross.startup);
+  const c = await lastLog();
+  check(c?.blow === 'cross' && c.target === 'thug' && c.hits === 1, `the cross lands while the jab still holds the body: hit ${c?.hits + 1} of one combo`);
+}
+await fresh();
+await body([0, 0, 5.4]);
+{
+  await tap('KeyR', 3);
+  const frozen = await api((g) => g.game.clock.frozen);
+  const left = rules.jab.total - (await lastLog()).frame;
+  await page.keyboard.press('KeyX');
+  let startedAt = null;
+  for (let i = 0; i < 30 && startedAt === null; i++) {
+    await ticks(1);
+    const f = await fight();
+    if (f.blow?.name === 'strike') startedAt = f.blow.frame;
+    else if (f.blow?.name === 'jab' && i > 20) break;
+  }
+  check(frozen && left > 6 && startedAt !== null, `X pressed in the jab's freeze, ${left} frames before the jab ends (the buffer is 6), still comes out (${startedAt === null ? 'dropped' : 'thrown'})`);
 }
 
 console.log('\nR again: jab, cross, hook');
@@ -227,7 +275,7 @@ await body([0, 0, 5.4]);
   await tapHeld('KeyS', 'KeyR', 30);
   const l = (await fight()).log.find((x) => x.blow === 'backJab');
   const z1 = await api((g) => g.game.player.position.z);
-  check(!!l && l.target === 'thug' && l.frame === 1, `held away, R is the backstep jab, still out on frame 1 (${l?.blow} on ${l?.target} at frame ${l?.frame})`);
+  check(!!l && l.target === 'thug' && l.frame === rules.backJab.startup, `held away, R is the backstep jab, out on frame ${rules.backJab.startup} like the jab (${l?.blow} on ${l?.target} at frame ${l?.frame})`);
   check(z1 - z0 > 0.8, `and the feet take the body ${(z1 - z0).toFixed(2)} m back out after it`);
   check((await fight()).next === 'cross', `the press after a variant is the cross (${(await fight()).next})`);
 }
@@ -261,7 +309,7 @@ await api((g) => { g.game.encounters.enemies[0].hp = 1e5; });
   const ev = (await bodies())[0].evade;
   const n1 = (await fight()).log.length;
   await page.keyboard.press('KeyR');
-  await ticks(3);
+  for (let i = 0; i < 12 && (await fight()).log.length === n1; i++) await ticks(1);
   const through = (await fight()).log[n1];
   check(ev > 0 && through?.target === null, `for ${ev} more frames bare hands pass through it (${through?.blow} hit ${through?.target ?? 'nothing'})`);
   await step(30);
@@ -286,7 +334,8 @@ await api((g) => { g.game.encounters.enemies[0].hp = 1e5; });
     was = st;
   }
   check(windups >= 3, `the thug winds up ${windups} times in 15 s of mashing`);
-  check(longest < 150 / 60 + 0.5, `it is never held longer than ${longest.toFixed(2)} s at a time (the cap is ${(150 / 60).toFixed(2)} s of stun)`);
+  const cap = (await fight()).cap;
+  check(cap === 90 && longest < cap / 60 + 0.5, `it is never held longer than ${longest.toFixed(2)} s at a time (the cap is ${cap} frames, ${(cap / 60).toFixed(2)} s of stun)`);
 }
 
 // ------------------------------------------------------ no own lockout
@@ -332,6 +381,49 @@ await body([0, 0, 5.4], 'thug', false);
   check(committed === 'windup' && (st === 'windup' || st === 'strike' || st === 'recover'), `a jab into a committed wind-up does not stop it (${committed} then ${st})`);
 }
 
+console.log('\na cast takes one jab in its windup and comes out; a slam stops it');
+// A thug's jab, then a brawler's slam, timed to land in the windup of the
+// Technique's primary, with god mode off so the blow lands.
+async function castUnder(key) {
+  await fresh();
+  await body([0, 0, 5.4], key, false);
+  return api((g) => {
+    const G = g.game, e = G.encounters.enemies[0];
+    g.god(false); G.combat.hp = G.combat.maxHp = 1000;
+    e.attackCd = 0;
+    for (let i = 0; i < 120 && e.state !== 'windup'; i++) { g.step(1, 1 / 60); e.position.set(0, e.position.y, 5.4); }
+    // The cast's windup, read from one dropped at once; the real one starts
+    // when the blow is half that windup from landing.
+    G.techniques.resource = 100;
+    g.cast('primary');
+    const impactAt = G.techniques.current.impactAt;
+    G.techniques.interrupt();
+    const windup = e.attack.windup;
+    for (let i = 0; i < 120 && e.state === 'windup' && e.stateTime < windup - impactAt * 0.5; i++) { g.step(1, 1 / 60); e.position.set(0, e.position.y, 5.4); }
+    G.techniques.resource = 100;
+    g.cast('primary');
+    const c = G.techniques.current;
+    const hp0 = G.combat.hp;
+    let landedAt = null, fired = false, dropped = false;
+    for (let i = 0; i < 180 && !fired && !dropped; i++) {
+      g.step(1, 1 / 60);
+      e.position.set(0, e.position.y, 5.4);
+      if (landedAt === null && G.combat.hp < hp0) landedAt = c.t;
+      if (c.fired) fired = true;
+      else if (G.techniques.current !== c) dropped = true;
+    }
+    return { impactAt: c.impactAt, windup, landedAt, fired, dropped, took: hp0 - G.combat.hp };
+  });
+}
+{
+  // The cast starts once the blow is already winding up, so the blow lands early in the cast's windup.
+  const jab = await castUnder('thug');
+  check(jab.landedAt !== null && jab.landedAt < jab.impactAt && jab.took > 0, `the thug's jab lands ${jab.landedAt?.toFixed(2)} s into a windup of ${jab.impactAt?.toFixed(2)} s, for ${Math.round(jab.took)}`);
+  check(jab.fired && !jab.dropped, `and the cast still comes out (${jab.fired ? 'fired' : 'dropped'})`);
+  const slam = await castUnder('bruiser');
+  check(slam.landedAt !== null && slam.landedAt < slam.impactAt && slam.dropped && !slam.fired, `a brawler's slam in the windup stops the cast (landed ${slam.landedAt?.toFixed(2)} s in, ${slam.dropped ? 'dropped' : 'fired'})`);
+}
+
 // ------------------------------------------------------------ the dummy
 console.log('\nthe yard dummy reads out the frames');
 const card = async () => (await fight()).card;
@@ -346,12 +438,13 @@ await step(10);
   // each blow starts a combo of its own but the chain carries on.
   await step(60);
   for (const name of ['jab', 'cross', 'hook']) {
+    const pressedAt = (await fight()).tick;
     await page.keyboard.press('KeyR');
     let hitTick = null, attackerFree = null, victimFree = null;
     for (let i = 0; i < 160 && (attackerFree === null || victimFree === null); i++) {
       await step(1);
       const f = await fight();
-      if (hitTick === null && f.log.at(-1)?.target === 'dummy' && f.log.at(-1).tick > f0.tick) hitTick = f.log.at(-1).tick;
+      if (hitTick === null && f.log.at(-1)?.target === 'dummy' && f.log.at(-1).tick > pressedAt) hitTick = f.log.at(-1).tick;
       if (hitTick !== null && attackerFree === null && f.blow === null) attackerFree = f.tick + 1;
       if (hitTick !== null && victimFree === null && f.dummy.combo.hits === 0) victimFree = f.tick;
     }
@@ -360,11 +453,12 @@ await step(10);
     const measured = victimFree - attackerFree;
     check(c?.move?.toLowerCase() === name && c.startup === r.startup && c.active === r.active && c.recovery === r.recovery,
       `${name}: the card reads startup ${c?.startup}, active ${c?.active}, recovery ${c?.recovery}`);
-    check(c?.onHit === measured, `${name}: on hit ${c?.onHit > 0 ? '+' : ''}${c?.onHit}, and the dummy was free ${measured} frames after the player was`);
+    check(c?.onHit === measured && measured === -1, `${name}: on hit ${c?.onHit > 0 ? '+' : ''}${c?.onHit}, and the dummy was free ${measured} frames after the player was`);
   }
   // A short chain, so the card shows a combo in progress for the picture.
   await step(80);
-  for (const k of [0, 1]) { await page.keyboard.press('KeyR'); await ticks(14); }
+  await page.keyboard.press('KeyR'); await ticks(4);
+  await page.keyboard.press('KeyR'); await ticks(8);
   const c = await card();
   check(c?.hits === 2 && Math.abs(c.scale - 0.92) < 1e-9 && c.stun > 0, `mid-combo it counts the hits, the scaling and the stun (${c?.hits} hits, ${c && Math.round(c.scale * 100)}%, ${c?.stun} of ${c?.cap})`);
   const text = (await page.locator('.frame-card').innerText()).replace(/\s+/g, ' ');

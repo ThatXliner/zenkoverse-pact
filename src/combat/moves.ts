@@ -70,18 +70,18 @@ export const MOVES = {
   ] },
   // The player's bare hands (src/combat/fight.ts), timed to their frames in
   // src/combat/rules.ts. The jab off the lead (left) hand and the cross off
-  // the rear are out on the first frame, straight from the guard; the hook
-  // snaps round from the side, wider and longer to recover. Each lands on
-  // `impactAt`, its first active frame.
-  punchJab: { duration: 0.2, impactAt: 0.016, keys: [
+  // the rear snap out straight from the guard, the fist travelling through
+  // the 3 or 4 frames of windup; the hook snaps round from the side, wider
+  // and longer to recover. Each lands on `impactAt`, its first active frame.
+  punchJab: { duration: 0.2, impactAt: 0.05, keys: [
     { t: 0, left: 'punch', right: 'guard', snap: true, camera: { fov: 2 } },
     { t: 0.08, left: 'guard' },
   ] },
-  punchCross: { duration: 0.23, impactAt: 0.016, keys: [
+  punchCross: { duration: 0.23, impactAt: 0.067, keys: [
     { t: 0, right: 'punch', left: 'guard', snap: true, camera: { fov: 3, roll: -0.01 } },
     { t: 0.1, right: 'guard' },
   ] },
-  punchHook: { duration: 0.37, impactAt: 0.016, keys: [
+  punchHook: { duration: 0.37, impactAt: 0.067, keys: [
     { t: 0, right: 'hook', left: 'guard', snap: true, camera: { fov: 6, pitch: 0.012, roll: 0.025 } },
     { t: 0.2, right: 'guard' },
   ] },

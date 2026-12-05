@@ -217,7 +217,7 @@ export class Echo {
     const g = this.game;
     g.vfx.ring(this.from.clone().add(new THREE.Vector3(0, 0.1, 0)), MASTER, 0.5, 7, 0.5);
     g.audio.play('enemy.palm', { at: this.from, pitch: 0.7 });
-    if (inAttack(this.attack, this.from, this.yaw, g.player.position)) g.combat.hurtPlayer(this.owner.dmg * this.attack.echo!.dmg, { from: this.from.clone().setY(this.from.y + 1), kinetic: true });
+    if (inAttack(this.attack, this.from, this.yaw, g.player.position) && g.combat.hurtPlayer(this.owner.dmg * this.attack.echo!.dmg, { from: this.from.clone().setY(this.from.y + 1), kinetic: true }) > 0) g.fight.castStruck(!!this.attack.heavy);
   }
 
   end(): void { this.done = true; this.mark.cancel(); }

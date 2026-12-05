@@ -22,8 +22,24 @@
 //   a boss takes less and runs on its posture; a light does not stop a committed wind-up;
 //   a Technique cast's windup takes one enemy jab and still comes out; a slam stops it;
 //   the yard dummy's card gives a blow's frames, and its "on hit" is the advantage measured live (-1);
+//   Z held blocks a thug's jab in front: no damage, a blockstun of the rules'
+//   frames, the guard meter fills 2.2 a point, the feet slow, and the HUD, the
+//   crossed arms and the wedge on the ground show it; a jab from behind goes
+//   through; the meter drains 0.25 a frame once the guard is down;
+//   blocking fills the meter until the guard breaks: 80 frames dizzy, the HUD
+//   says so, and a blow then lands;
+//   Z tapped parries from the press for 10 frames: the attacker reels 56
+//   frames, and the parrier's hits on it deal 1.5x with no falloff, the first
+//   knocking 1.25x as far; a hold parries in its first 10 frames and blocks
+//   after; a tap that meets nothing leaves the hands shut until frame 20, and
+//   R pressed in it waits for it; a hold let go comes down at once;
+//   Z in a blow's windup takes it back for the guard; Z tapped as a blow ends
+//   parries as the hands come free, its window counted from the press;
+//   the dash on C lets strikes through for 14 frames, gives the hands back
+//   after 18, and comes again 34 frames after it began;
 //   online, B takes A's chain once each, scaled as A's screen scaled it.
-// It saves the dummy's card and frame strips of a chain and an aura strike.
+// It saves the dummy's card, a raised guard, a parry and a guard break, and
+// frame strips of a chain and an aura strike.
 // Usage: node tools/check-fight.mjs [url] [--out captures/fight] [--port 4181] [--no-shots] [--offline-only]
 // Without a URL it serves dist/ through server/index.mjs (run `npm run build` first).
 import { chromium } from 'playwright';
@@ -422,6 +438,282 @@ async function castUnder(key) {
   check(jab.fired && !jab.dropped, `and the cast still comes out (${jab.fired ? 'fired' : 'dropped'})`);
   const slam = await castUnder('bruiser');
   check(slam.landedAt !== null && slam.landedAt < slam.impactAt && slam.dropped && !slam.fired, `a brawler's slam in the windup stops the cast (landed ${slam.landedAt?.toFixed(2)} s in, ${slam.dropped ? 'dropped' : 'fired'})`);
+}
+
+// ------------------------------------------------------------ the guard
+// A thug at the front (or behind), swinging, with god mode off so a blow
+// that lands shows on health. `soon(n)` steps until its blow is `n` frames
+// from landing; the bodies hold their places.
+const guardOf = async () => (await fight()).guard;
+async function swinging(key = 'thug', at = [0, 0, 5.4], view = 'third') {
+  await fresh(view);
+  await body(at, key, false);
+  await api((g) => { const G = g.game; g.god(false); G.combat.hp = G.combat.maxHp = 1000; G.encounters.enemies[0].attackCd = 9; });
+  await pin([0, 0, 7]);
+}
+const hold = () => pin([0, 0, 7]);
+// Fight frames with the bodies held where they stand.
+const held = async (n) => { const t0 = (await fight()).tick; for (let i = 0; i < n * 4 && (await fight()).tick < t0 + n; i++) { await step(1); await hold(); } };
+const soon = (n) => api((g, n) => {
+  const G = g.game, e = G.encounters.enemies[0];
+  e.attackCd = Math.min(e.attackCd, 0);
+  for (let i = 0; i < 400; i++) {
+    if (e.state === 'windup' && e.attack.windup - e.stateTime <= n / 60 + 1e-6) return { ok: true, left: Math.round((e.attack.windup - e.stateTime) * 60) };
+    g.step(1, 1 / 60);
+    for (const b of G.encounters.enemies) { b.home ??= b.position.clone(); b.position.x = b.home.x; b.position.z = b.home.z; }
+    G.player.position.x = 0; G.player.position.z = 7;
+  }
+  return { ok: false, left: null };
+}, n);
+// Steps until the guard logs a strike (or `max` frames), holding the bodies.
+async function untilStrike(max = 40) {
+  const n0 = (await guardOf()).log.filter((l) => l.t !== 'whiff').length;
+  for (let i = 0; i < max; i++) {
+    const strikes = (await guardOf()).log.filter((l) => l.t !== 'whiff');
+    if (strikes.length > n0) return strikes.at(-1);
+    await step(1); await hold();
+  }
+  return null;
+}
+const hp = () => api((g) => g.game.combat.hp);
+const shotAt = async (name) => { if (!shots) return; const f = join(out, `${name}.png`); await page.screenshot({ path: f }); console.log(`  ${f}`); };
+
+console.log('\nZ held blocks a blow in front');
+await swinging();
+{
+  const r = await guardOf();
+  check(r.rules.arc === Math.PI / 3 && r.rules.size === 100 && r.rules.fill === 2.2 && r.rules.regen === 0.25 && r.rules.breakFrames === 80, `the rules: a 120° front, a meter of ${r.rules.size} filling ${r.rules.fill} a point and draining ${r.rules.regen} a frame, broken for ${r.rules.breakFrames}`);
+  await page.keyboard.down('KeyZ');
+  await step(2); await hold();
+  const g0 = await guardOf();
+  check(g0.state === 'up' && g0.hud.stance === 'hold' && g0.hud.mark && g0.hud.meter, `held, the guard is up: the arms cross (${g0.hud.stance}), a wedge marks the front on the ground (${g0.hud.mark}), and the HUD shows the guard (${g0.hud.text})`);
+  await soon(8);
+  await shotAt('guard');
+  if (shots) {
+    for (const v of ['top', 'first']) { await api((g, v) => g.camera(v), v); await step(1); await hold(); await shotAt(`guard-${v}`); }
+    await api((g) => { g.camera('third'); g.look(0, -0.12); }); await step(1); await hold();
+  }
+  const hp0 = await hp();
+  const l = await untilStrike();
+  const g1 = await guardOf();
+  const dmg = 11;
+  check(l?.t === 'blocked' && l.front && (await hp()) === hp0, `the thug's jab is blocked: ${l?.t}, health ${hp0} to ${await hp()}`);
+  check(g1.state === 'blockstun' && Math.abs(g1.meter - dmg * 2.2) < 1e-6, `it holds the guard in blockstun and fills the meter ${g1.meter.toFixed(1)} (${dmg} x 2.2)`);
+  for (let i = 0; i < 60 && (await guardOf()).state === 'blockstun'; i++) await step(1);
+  const bs = (await fight()).tick - l.tick;
+  const want = Math.max(1, Math.round((4 + dmg * 0.55) * 0.6));
+  check(bs === want && (await guardOf()).state === 'up', `blockstun lasts ${bs} frames ((4 + ${dmg} x 0.55) x 0.6 = ${want}), then the guard is up again while Z is held`);
+  check((await guardOf()).hud.text === String(Math.round((1 - g1.meter / 100) * 100)), `the HUD's guard reads ${(await guardOf()).hud.text}`);
+  // The feet under a raised guard.
+  const pace = async () => { const z0 = await api((g) => g.game.player.position.z); await page.keyboard.down('KeyS'); await step(30); await page.keyboard.up('KeyS'); const z1 = await api((g) => g.game.player.position.z); await api((g) => g.teleport([0, 0, 7])); await step(10); return z1 - z0; };
+  await api((g) => { g.game.encounters.enemies[0].attackCd = 99; });
+  const guarded = await pace();
+  await page.keyboard.up('KeyZ');
+  await step(2);
+  const meterDown = (await guardOf()).meter;
+  await ticks(40);
+  const drained = meterDown - (await guardOf()).meter;
+  check(Math.abs(drained - 40 * 0.25) < 0.3, `let go, the meter drains ${drained.toFixed(2)} in 40 frames (0.25 a frame)`);
+  const free = await pace();
+  check(guarded > 0.3 && guarded < free * 0.6, `the feet walk ${guarded.toFixed(2)} m in half a second behind a guard, ${free.toFixed(2)} m without`);
+}
+
+console.log('\na blow from behind goes through the guard');
+await swinging('thug', [0, 0, 8.6]);
+{
+  await page.keyboard.down('KeyZ');
+  await step(2); await hold();
+  await soon(6);
+  const hp0 = await hp();
+  const l = await untilStrike();
+  await page.keyboard.up('KeyZ');
+  check(l?.t === 'hit' && !l.front && (await hp()) < hp0, `with the guard up and facing away, the jab lands: ${l?.t}, health ${hp0} to ${await hp()}`);
+}
+
+console.log('\nthe guard breaks: dizzy, and open');
+await swinging('bruiser', [0, 0, 5.5]);
+{
+  await page.keyboard.down('KeyZ');
+  await step(2); await hold();
+  const outcomes = [];
+  for (let i = 0; i < 6 && !outcomes.includes('broken'); i++) {
+    await soon(3);
+    const l = await untilStrike();
+    outcomes.push(l?.t);
+  }
+  const g1 = await guardOf();
+  check(outcomes.at(-1) === 'broken' && outcomes.slice(0, -1).every((t) => t === 'blocked') && outcomes.length === Math.ceil(100 / (16 * 1.35 * 2.2)), `slams on the guard: ${outcomes.join(', ')} (each fills ${(16 * 1.35 * 2.2).toFixed(1)})`);
+  check(g1.state === 'dizzy' && g1.left === 80 && g1.meter === 0, `broken, the body is dizzy for ${g1.left} frames and the meter starts over`);
+  await step(16); await hold();
+  const hudNow = await guardOf();
+  check(hudNow.hud.text === 'Dizzy' && hudNow.hud.state === 'dizzy', `the HUD's guard reads "${hudNow.hud.text}"`);
+  await shotAt('guard-break');
+  // A broken guard comes back after its frames, whatever Z does, and a blow in them lands.
+  await api((g) => { g.game.encounters.enemies[0].attackCd = 0; });
+  let landed = null;
+  const hp0 = await hp();
+  const brokeAt = g1.log.at(-1).tick;
+  for (let i = 0; i < 400 && (await guardOf()).state === 'dizzy'; i++) {
+    await step(1); await hold();
+    const l = (await guardOf()).log.at(-1);
+    if (l.t === 'hit') landed = l;
+  }
+  const dizzy = (await fight()).tick - brokeAt;
+  await ticks(1);
+  const after = (await guardOf()).state;
+  await page.keyboard.up('KeyZ');
+  check(dizzy === 80 && after === 'up', `it stays dizzy for ${dizzy} frames with Z held, then the guard comes back up (${after})`);
+  check(!landed || (await hp()) < hp0, landed ? `a slam in them lands for ${hp0 - (await hp())}` : 'no slam came in the dizzy frames');
+}
+
+console.log('\nZ tapped parries; the attacker reels, and its punishment is a counter');
+await swinging();
+{
+  await soon(4);
+  await page.keyboard.press('KeyZ');
+  const hp0 = await hp();
+  const l = await untilStrike(20);
+  const f = await fight();
+  check(l?.t === 'parried' && l.frame <= 10 && (await hp()) === hp0, `the tap meets the jab ${l?.frame} frames after the press: ${l?.t}, no damage`);
+  check(f.bodies[0].state === 'reeling' && f.bodies[0].reel >= 54 && f.guard.counterOn === 'thug' && f.guard.state === 'down', `the thug reels (${f.bodies[0].state}, ${f.bodies[0].reel} frames left) and the parrier is free at once (${f.guard.state})`);
+  await step(3); await hold();
+  await shotAt('parry');
+  if (shots) { for (let i = 0; i < 20; i++) { await step(1); await hold(); } await shotAt('parry-reel'); }
+  // Punish: R twice, the chain on the reeling thug.
+  await held(6);
+  await page.keyboard.press('KeyR'); await held(4);
+  await page.keyboard.press('KeyR'); await held(8);
+  const hits = (await fight()).log.filter((x) => x.target === 'thug').slice(-2);
+  check(hits.length === 2 && hits.every((x) => x.counter && x.scale === 1.5) && hits[0].amount === 6 && hits[1].amount === Math.round(5 * 1.5), `the punish is a counter: ${hits.map((x) => `${x.blow} ${x.amount} (x${x.scale})`).join(', ')}, no falloff`);
+  // Reeling held for its frames, from a fresh parry with nothing landing on it.
+}
+await swinging();
+{
+  await soon(4);
+  await page.keyboard.press('KeyZ');
+  const p = await untilStrike(20);
+  for (let i = 0; i < 300 && (await bodies())[0].state === 'reeling'; i++) { await step(1); await hold(); }
+  const reel = (await fight()).tick - p.tick;
+  check(p?.t === 'parried' && reel === 56, `left alone, the thug reels ${reel} frames and then fights again (${(await bodies())[0].state})`);
+  // The counter's opener, a knock 1.25x as hard, once the reel is over but inside the 120 frames.
+  await api((g) => { g.game.encounters.enemies[0].attackCd = 9; });
+  const g1 = await guardOf();
+  check(g1.counterLeft > 0 && g1.counterOn === 'thug', `${g1.counterLeft} frames of the counter's window are left`);
+  await page.keyboard.press('KeyR'); await held(4);
+  const o = await lastLog();
+  check(o?.counter && o.scale === 1.5 && o.amount === 6, `the next jab on it opens the counter: ${o?.amount} (x${o?.scale})`);
+  await ticks(130);
+  await api((g) => { const e = g.game.encounters.enemies[0]; e.position.set(0, e.position.y, 5.4); e.home = e.position.clone(); });
+  await tap('KeyR', 4);
+  const n = await lastLog();
+  check(n?.target === 'thug' && !n.counter && n.scale === 1, `once the combo is over, a jab is a jab again (${n?.amount}, x${n?.scale})`);
+}
+
+console.log('\na hold parries in its first 10 frames, then blocks');
+await swinging();
+{
+  await soon(5);
+  await page.keyboard.down('KeyZ');
+  const l = await untilStrike(20);
+  await page.keyboard.up('KeyZ');
+  check(l?.t === 'parried' && l.frame <= 10, `pressed ${l?.frame} frames before the jab and held: ${l?.t}`);
+}
+await swinging();
+{
+  await soon(16);
+  await page.keyboard.down('KeyZ');
+  const l = await untilStrike(30);
+  await page.keyboard.up('KeyZ');
+  check(l?.t === 'blocked' && l.frame > 10, `pressed ${l?.frame} frames before it and held: ${l?.t}`);
+}
+
+console.log('\na tap that meets nothing costs 10 frames; a hold let go costs none');
+await fresh();
+await body([0, 0, 5.4]);
+{
+  await tap('KeyZ', 1);
+  const g0 = await guardOf();
+  await ticks(11);
+  await page.keyboard.press('KeyR');
+  let open = 0;
+  let early = false;
+  for (let i = 0; i < 30 && (await guardOf()).state === 'parry'; i++) { if ((await fight()).blow) early = true; await ticks(1); open++; }
+  const g1 = await guardOf();
+  const whiff = g1.log.at(-1);
+  check(g0.state === 'parry' && whiff?.t === 'whiff' && whiff.frame === 20, `the tap is a parry until frame ${whiff?.frame} (10 of window, 10 of whiff lag)`);
+  const f = await fight();
+  check(!early && f.blow?.name === 'jab' && f.blow.frame === 1, `R pressed in the whiff lag waits for it and comes out as it ends (${f.blow?.name} frame ${f.blow?.frame})`);
+  await step(30);
+  await page.keyboard.down('KeyZ');
+  await ticks(12);
+  await page.keyboard.up('KeyZ');
+  await ticks(1);
+  const g2 = await guardOf();
+  check(g2.state === 'down', `Z held 12 frames and let go comes down at once (${g2.state})`);
+}
+
+console.log('\nZ takes a blow back in its windup; tapped as one ends, it parries as the hands come free');
+await fresh();
+await body([0, 0, 5.3]);
+{
+  const pool0 = (await fight()).strike.pool;
+  await tap('KeyX', 5);
+  const b = (await fight()).blow;
+  await tap('KeyZ', 1);
+  const f = await fight();
+  check(b?.name === 'strike' && b.frame < 24 && f.blow === null && f.guard.state === 'parry' && f.strike.pool === pool0, `Z on frame ${b?.frame} of the strike's windup drops it for the guard (${f.guard.state}), and spends no aura`);
+}
+await fresh();
+await body([0, 0, 5.4]);
+{
+  await tap('KeyR', 3);
+  // The jab landed; Z tapped 3 frames before it ends.
+  const end = rules.jab.total;
+  while ((await fight()).blow && (await fight()).blow.frame < end - 3) await ticks(1);
+  await tap('KeyZ', 1);
+  let at = null;
+  for (let i = 0; i < 10 && at === null; i++) { const g = await guardOf(); if (g.state === 'parry') at = g.frame; else await ticks(1); }
+  check(at !== null && at >= 3 && at <= 5, `tapped 3 frames before the jab ends, the parry comes as it does, already on frame ${at}`);
+}
+
+console.log('\nthe dash on C is the dodge');
+await swinging();
+{
+  check((await guardOf()).rules.iFrames === 14 && (await guardOf()).rules.dodgeRecovery === 4 && (await guardOf()).rules.dodgeCooldown === 16, 'the rules: 14 frames untouchable, 4 of recovery, 16 of cooldown');
+  await soon(4);
+  const hp0 = await hp();
+  await tap('KeyC', 1);
+  const l = await untilStrike(20);
+  check(l?.t === 'evaded' && (await hp()) === hp0, `dashed as the jab comes, it passes through: ${l?.t} on dodge frame ${l?.frame}`);
+}
+await fresh();
+await step(40);
+{
+  await tap('KeyC', 1);
+  let evading = 0;
+  for (let i = 0; i < 30; i++) { if ((await guardOf()).evading) evading++; await ticks(1); }
+  check(evading === 14, `strikes pass through for ${evading} frames`);
+  await step(40);
+  await tap('KeyC', 1);
+  while ((await guardOf()).dodge < 14) await ticks(1);
+  await page.keyboard.press('KeyR');
+  let came = null;
+  for (let i = 0; i < 20 && came === null; i++) { await ticks(1); const f = await fight(); if (f.blow) came = f.guard.dodge === null ? 'after' : f.guard.dodge; }
+  check(came === 'after', `R pressed on the dodge's frame 14 waits, and comes out once its 18 frames are over (${came})`);
+}
+await fresh();
+{
+  const at = async () => api((g) => g.game.player.dashTimer > 0);
+  await tap('KeyC', 1);
+  let again = null;
+  for (let i = 2; i < 60 && again === null; i++) {
+    await step(1);
+    await page.keyboard.press('KeyC');
+    if (await at() && i > 12) again = i;
+  }
+  check(again !== null && again >= 33 && again <= 36, `the next dash comes ${again} frames after the first (14 + 4 + 16 = 34)`);
+  // Let the dash run out before the next scene.
+  await step(30);
 }
 
 // ------------------------------------------------------------ the dummy

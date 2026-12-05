@@ -6,6 +6,7 @@ import { hasArea } from './field';
 import { damageProp } from '../techniques/kits/shared';
 import type { CueName } from '../audio/cues';
 import { FIGHT, advantage, comboScale, stunOf, timing, type MoveDef, type MoveName, type Timing } from './rules';
+import { Guard } from './guard';
 
 // Bare hands, on the rules in src/combat/rules.ts (issue #114). R is the
 // light: a short windup, and pressed again it chains jab, cross, hook, the
@@ -21,6 +22,11 @@ import { FIGHT, advantage, comboScale, stunOf, timing, type MoveDef, type MoveNa
 // lockout is hitstun, and only the one struck takes it: each hit stuns the
 // body for the blow's frames, a combo's hits each deal less, and once a combo
 // has dealt FIGHT.comboStunCap frames of stun the body bursts free.
+//
+// Z is the hand guard, and C's dash the dodge (src/combat/guard.ts). A blow
+// waits for the guard and the dodge to give the hands back, Z in a blow's
+// windup takes the blow back for the guard, and a parried attacker's next
+// hits from this player open a counter combo.
 //
 // A Technique cast's windup shrugs off one light blow from an enemy
 // (FIGHT.castArmorHits): it takes the damage and still comes out. A heavy
@@ -45,7 +51,8 @@ interface Blow { def: MoveDef; tm: Timing; frame: number; dir: THREE.Vector3; hi
 // One line per body a blow hit, or one with no target when it hit nothing.
 // `frame` is the blow's frame it connected on, `scale` the combo's share,
 // `stun` the hitstun it dealt, `adv` the frames the attacker is ahead after it.
-export interface BlowLog { blow: MoveName; target: string | null; amount: number; aura: number; t: number; tick: number; frame: number; scale: number; stun: number; hits: number; burst: boolean; adv: number | null }
+// `counter` marks a hit of a counter combo after a parry.
+export interface BlowLog { blow: MoveName; target: string | null; amount: number; aura: number; t: number; tick: number; frame: number; scale: number; stun: number; hits: number; burst: boolean; adv: number | null; counter: boolean }
 // A press waiting for the hands, and the move it chose when made. One made
 // in the freeze of a blow of this player's landing (`waits`) keeps until
 // that blow is over, however long it runs.
@@ -67,15 +74,23 @@ export class Fight {
   private armour: { cast: object | null; hits: number } = { cast: null, hits: 0 };
   // Combat frames since the game began.
   tick = 0;
-  // Where the body faces while a blow is out: the aim it was thrown along.
-  facing: number | null = null;
+  // The aim a blow in flight was thrown along.
+  private blowFacing: number | null = null;
+  readonly guard: Guard;
   // Every blow thrown and what it hit, for the checks and the dummy's card.
   readonly log: BlowLog[] = [];
   thrown = 0;
 
-  constructor(private game: Game) {}
+  constructor(private game: Game) { this.guard = new Guard(game); }
 
   get busy(): boolean { return this.blow !== null; }
+  // Where the body faces: along a blow in flight, or along the aim while the guard is raised.
+  get facing(): number | null {
+    if (this.blowFacing !== null) return this.blowFacing;
+    if (this.guard.state.kind === 'down' || this.guard.state.kind === 'dizzy') return null;
+    const d = this.aimDir();
+    return Math.atan2(-d.x, -d.z);
+  }
   get current(): { name: MoveName; frame: number; landed: boolean } | null { return this.blow && { name: this.blow.def.name, frame: this.blow.frame, landed: this.blow.landed }; }
   get nextBlow(): MoveName { return FIGHT.chain[this.chainLeft > 0 || this.blow ? this.step : 0]!; }
 
@@ -88,6 +103,7 @@ export class Fight {
     this.step = 0;
     this.chainLeft = 0;
     this.queued = null;
+    this.guard.reset();
   }
 
   // Drops the blow in flight. The aura of a strike not yet landed is not spent.
@@ -95,7 +111,7 @@ export class Fight {
     const b = this.blow;
     if (!b) return;
     this.blow = null;
-    this.facing = null;
+    this.blowFacing = null;
     this.step = 0;
     this.chainLeft = 0;
     if (this.game.techniques.casting) return;
@@ -135,9 +151,11 @@ export class Fight {
     // A Technique cast takes the hands; so does a dash.
     if (this.blow && g.techniques.casting) this.cancel();
     const dashing = g.player.dashTimer > 0;
-    if (dashing && !this.wasDashing) this.cancel();
+    if (dashing && !this.wasDashing) { this.cancel(); this.guard.dodged(); }
     this.wasDashing = dashing;
-    if (inp.enabled && !g.cutscenes.active) {
+    const live = inp.enabled && !g.cutscenes.active;
+    this.guard.input(live && inp.hit('guard'), live && inp.isDown('guard'), this.tick + 1);
+    if (live) {
       // The freeze of a blow of this player's that just landed.
       const waits = g.clock.frozen && this.blow && this.blow.hit.size > 0 ? this.blow : null;
       if (inp.hit('punch')) this.queued = { kind: 'light', held: this.held(), left: FIGHT.bufferFrames, waits };
@@ -149,6 +167,10 @@ export class Fight {
     this.acc = Math.min(this.acc + dt, STEP * 4);
     while (this.acc >= STEP - 1e-6) { this.acc -= STEP; this.frame(); }
     if (this.blow) this.flare();
+    // The guard has the feet's pace and the dash for the next frame.
+    g.player.canDash = this.guard.canDash;
+    g.player.guardScale = this.guard.up ? FIGHT.guardWalk : 1;
+    this.guard.present(g.clock.raw);
   }
 
   // One fixed frame: every body's hitstun counts down, a waiting press
@@ -157,11 +179,14 @@ export class Fight {
     this.tick++;
     for (const e of this.game.targets()) e.fightFrame();
     if (!this.blow && this.chainLeft > 0) this.chainLeft--;
+    const b = this.blow;
+    this.guard.frame(this.tick, this.free() && !b, b && b.frame < b.tm.startup ? () => this.cancel() : null);
     const q = this.queued;
     if (q) {
       if (q.waits && q.waits !== this.blow) q.waits = null;
       if (this.tryStart(q)) this.queued = null;
-      else if (!q.waits && --q.left <= 0) this.queued = null;
+      // A press made in a parry waits for it: the punish was pressed in it.
+      else if (!q.waits && this.guard.state.kind !== 'parry' && --q.left <= 0) this.queued = null;
     }
     if (this.blow) this.advance(this.blow);
   }
@@ -181,7 +206,7 @@ export class Fight {
   }
 
   private tryStart(p: Press): boolean {
-    if (!this.free()) return false;
+    if (!this.free() || this.guard.busy) return false;
     const b = this.blow;
     // A light that landed goes straight into the chain's next blow.
     if (b && p.kind === 'light' && FIGHT.chainOnHit && b.def.kind === 'light' && b.hit.size > 0 && b.frame >= b.tm.startup) this.end(b);
@@ -203,7 +228,7 @@ export class Fight {
   private begin(def: MoveDef): void {
     const g = this.game;
     const dir = this.aimDir(), tm = timing(def);
-    this.facing = Math.atan2(-dir.x, -dir.z);
+    this.blowFacing = Math.atan2(-dir.x, -dir.z);
     this.blow = { def, tm, frame: 0, dir, hit: new Set(), landed: false, drew: false, sparkT: 0 };
     this.chainLeft = 0;
     this.thrown++;
@@ -238,7 +263,7 @@ export class Fight {
 
   private end(b: Blow): void {
     this.blow = null;
-    this.facing = null;
+    this.blowFacing = null;
     if (b.def.kind === 'light') this.chainLeft = FIGHT.chainFrames;
   }
 
@@ -272,7 +297,12 @@ export class Fight {
     const g = this.game, def = b.def, me = g.player.position;
     const layer = b.drew && g.aura.field.open && !hasArea(g.aura.field.radius) ? g.aura.field.density : 0;
     const color = g.aura.colorOf(null);
-    const scale = comboScale(e.combo.hits);
+    // A parried attacker: the hit that opens the counter, and every hit of the combo it opens, lands harder.
+    const gd = this.guard;
+    const opener = gd.counterLeft > 0 && gd.counterOn === e;
+    const counter = gd.counterOn === e && (opener || e.state === 'hitstun');
+    if (opener) gd.counterLeft = 0;
+    const scale = counter ? FIGHT.parryPunishDamage : comboScale(e.combo.hits);
     const burst = e.combo.stun >= FIGHT.comboStunCap;
     // A light blow does not stop a committed wind-up; a boss runs on its posture.
     const stun = burst || e.isBoss || (def.kind === 'light' && e.committedWindup) ? 0 : stunOf(def);
@@ -281,7 +311,7 @@ export class Fight {
     const contact = e.center().lerp(fist, 0.35);
     const hits = e.combo.hits;
     const dealt = g.combat.hitEnemy(e, amount, {
-      from: me, knock: burst ? 0 : def.knock, lift: def.lift, kind: 'kinetic', melee: def.weight, stop: def.hitstop * STEP, hitstun: stun,
+      from: me, knock: burst ? 0 : def.knock * (opener ? FIGHT.parryPunishKnockback : 1), lift: def.lift, kind: 'kinetic', melee: def.weight, stop: def.hitstop * STEP, hitstun: stun,
       heavy: b.drew, pierce: b.drew, poise: b.drew ? FIGHT.aura.poise : 0, word: b.drew ? 'DON' : undefined, color: b.drew ? color : undefined,
       sound: b.drew ? undefined : SOUND[def.name].hit,
     });
@@ -292,7 +322,8 @@ export class Fight {
     if (!b.drew) g.vfx.ring(contact, 0xffffff, 0.05, def.weight === 'light' ? 0.45 : 0.8, def.weight === 'light' ? 0.1 : 0.16, b.dir, 1);
     if (def.weight === 'heavy') g.cam.shake(0.16);
     if (b.drew) this.auraBurst(b, e, fist, color);
-    this.record(b, e, dealt, f, scale, stun, hits, burst);
+    if (opener) g.combat.number(e.center().add(new THREE.Vector3(0, 0.7, 0)), 'Counter', '#f3eee4', false);
+    this.record(b, e, dealt, f, scale, stun, hits, burst, counter);
   }
 
   // The combo's stun is spent: the body throws the blows off and is out.
@@ -311,14 +342,14 @@ export class Fight {
     const g = this.game;
     if (b.drew) this.auraBurst(b, null, this.fist(b.def.hand), g.aura.colorOf(null));
     else g.audio.play('melee.whiff', { pitch: b.def.weight === 'heavy' ? 0.85 : 1 });
-    this.record(b, null, 0, b.frame, 1, 0, 0, false);
+    this.record(b, null, 0, b.frame, 1, 0, 0, false, false);
   }
 
-  private record(b: Blow, e: Enemy | null, amount: number, frame: number, scale: number, stun: number, hits: number, burst: boolean): void {
+  private record(b: Blow, e: Enemy | null, amount: number, frame: number, scale: number, stun: number, hits: number, burst: boolean, counter: boolean): void {
     const g = this.game;
     const line: BlowLog = {
       blow: b.def.name, target: e?.key ?? null, amount, aura: b.drew ? this.strikeCost : 0, t: g.clock.time, tick: this.tick,
-      frame, scale, stun, hits, burst, adv: e && !burst ? advantage(b.def, frame, stun) : null,
+      frame, scale, stun, hits, burst, adv: e && !burst ? advantage(b.def, frame, stun) : null, counter,
     };
     this.log.push(line);
     if (this.log.length > 64) this.log.shift();

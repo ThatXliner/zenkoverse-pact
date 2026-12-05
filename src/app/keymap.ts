@@ -8,7 +8,7 @@ import { KEY_SLOTS, slotDef, type KeySlot } from '../pacts/slots';
 
 export type Action =
   | 'forward' | 'back' | 'left' | 'right' | 'sprint' | 'jump' | 'dash'
-  | 'punch' | 'strike' | 'aura' | 'fullsign' | 'vault' | 'tool' | 'interact' | 'camera' | 'map' | 'workshop' | 'skip' | 'pause'
+  | 'punch' | 'strike' | 'guard' | 'aura' | 'fullsign' | 'vault' | 'tool' | 'interact' | 'camera' | 'map' | 'workshop' | 'skip' | 'pause'
   | KeySlot;
 export type Code = string;
 export type Group = 'move' | 'ability' | 'combat' | 'interface';
@@ -30,6 +30,8 @@ export const ACTIONS: readonly ActionDef[] = [
   // Bare hands (src/combat/fight.ts): every Technique has them, Pact or none.
   { id: 'punch', label: 'Punch', group: 'combat', defaults: ['KeyR'] },
   { id: 'strike', label: 'Aura strike', group: 'combat', defaults: ['KeyX'] },
+  // Hold to block, tap to parry (src/combat/guard.ts): the hands, apart from Aura Expansion.
+  { id: 'guard', label: 'Guard (tap to parry)', group: 'combat', defaults: ['KeyZ'] },
   { id: 'aura', label: 'Aura Expansion', group: 'combat', defaults: ['KeyF'] },
   { id: 'fullsign', label: 'Full hand sign', group: 'combat', defaults: ['AltLeft'] },
   { id: 'vault', label: 'Vault Eye: its Technique', group: 'combat', defaults: ['KeyG'] },

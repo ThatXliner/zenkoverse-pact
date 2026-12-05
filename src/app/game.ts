@@ -91,6 +91,8 @@ const WORKSHOP_FROM: ReadonlySet<AppState['kind']> = new Set(['explore', 'tutori
 // The Architect's desk in the hall, where the Workshop can also be opened by hand.
 const ARCHITECT_DESK = new THREE.Vector3(-10, 0.3, -16.4);
 const CUTAWAY_OPACITY = 0.28;
+// Heights over the player's feet that the top-down camera must see.
+const CUTAWAY_SIGHT = [0.4, 1.0, 1.7];
 const ARCHITECT = {
   title: 'The Pact Architect',
   kicker: 'Workshop desk',
@@ -137,6 +139,7 @@ export class Game {
   private fpsN = 0;
   private raycaster = new THREE.Raycaster();
   private cutaway = new Map<THREE.Mesh, number>();
+  private sight = new THREE.Vector3();
   // Where the body faces, which can differ from the aim (`cam.yaw`).
   bodyYaw = 0;
   private aimHold = 0;
@@ -530,28 +533,54 @@ export class Game {
     if (this.cutaway.size) { const live = new Set(occluders); for (const m of this.cutaway.keys()) if (!live.has(m)) this.cutaway.delete(m); }
     if (player) {
       const cam = this.renderer.camera;
-      const to = player.clone().add(new THREE.Vector3(0, 1.0, 0)).sub(cam.position);
-      const len = to.length();
-      this.raycaster.set(cam.position, to.normalize());
-      this.raycaster.far = len - 0.5;
       const roofs = new Set<string>();
-      for (const h of this.raycaster.intersectObjects(occluders, false)) { const m = h.object as THREE.Mesh; blocked.add(m); if (m.userData.cutaway) roofs.add(m.userData.cutaway as string); }
+      // The feet, the middle and the head: a crown or an eave can hide one and not the others.
+      for (const up of CUTAWAY_SIGHT) {
+        const to = this.sight.copy(player).setY(player.y + up).sub(cam.position);
+        const len = to.length();
+        this.raycaster.set(cam.position, to.normalize());
+        this.raycaster.far = len - 0.5;
+        for (const h of this.raycaster.intersectObjects(occluders, false)) { const m = h.object as THREE.Mesh; blocked.add(m); if (m.userData.cutaway) roofs.add(m.userData.cutaway as string); }
+      }
       if (roofs.size) for (const m of occluders) if (roofs.has(m.userData.cutaway as string)) blocked.add(m);
     }
     for (const m of occluders) {
       const cur = this.cutaway.get(m) ?? 1;
       const want = blocked.has(m) ? CUTAWAY_OPACITY : 1;
       const next = Math.abs(want - cur) < 0.005 ? want : cur + (want - cur) * (1 - Math.exp(-9 * raw));
-      if (next === cur && next === 1) { this.cutaway.delete(m); continue; }
-      this.cutaway.set(m, next);
       const mat = m.material as THREE.Material & { opacity: number };
+      if (next === cur && next === 1) { this.cutaway.delete(m); this.drawWhole(mat); continue; }
+      this.cutaway.set(m, next);
+      if (!mat.transparent) {
+        // Its program was rebuilt while it stood whole (a quality change does
+        // that), so it was built opaque and would not fade: build it again.
+        if (this.programOf(mat) !== mat.userData.fadeProgram) { mat.needsUpdate = true; mat.userData.fadeProgram = undefined; }
+        mat.transparent = true;
+      }
+      m.userData.shadow ??= m.castShadow;
       mat.opacity = next;
-      mat.transparent = next < 0.999;
       mat.depthWrite = next >= 0.5;
-      m.castShadow = next > 0.5;
+      m.castShadow = next > 0.5 && m.userData.shadow;
       m.visible = m.userData.ghost ? true : next > 0.5;
+      if (next === 1) this.drawWhole(mat);
     }
   }
+
+  // An occluder is built transparent so its program can fade (see
+  // compound.ts). Once that program is built, a whole one draws with the
+  // opaque pieces: drawn back to front with the transparent ones, the city's
+  // decks, trees and blocks cost the page a couple of milliseconds a frame.
+  // Flipping the flag keeps the program, which is remembered so a rebuild
+  // made while it stood opaque is caught when it next fades.
+  private drawWhole(mat: THREE.Material): void {
+    if (!mat.transparent) return;
+    const program = this.programOf(mat);
+    if (!program || (mat.userData.fadeProgram && program !== mat.userData.fadeProgram)) return;
+    mat.userData.fadeProgram = program;
+    mat.transparent = false;
+  }
+
+  private programOf(mat: THREE.Material): unknown { return (this.renderer.gl.properties.get(mat) as { currentProgram?: unknown }).currentProgram; }
 
   private updateInteract(): void {
     let best: { text: string; act: () => void } | null = null;

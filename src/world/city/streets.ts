@@ -312,16 +312,22 @@ function bench(k: CityKit, x: number, z: number, rot: number): void {
 
 // The compound's tree shapes in the city: a ginkgo is a narrow gold crown
 // of a few lumps; the trunk collides.
+// A street tree is its own group in the cut-away, so the top-down camera
+// sees whoever stands under it. It stays faintly drawn when faded, the way
+// the valley's groves do.
+const treeGroup = (k: CityKit, x: number, z: number): PieceOpts => ({ group: k.group(`tree:${x.toFixed(1)}:${z.toFixed(1)}`, true) });
+
 export function tree(k: CityKit, x: number, z: number, kind: 'ginkgo' | 'zelkova' | 'cherry', s: number, r: () => number, y = 0.12): void {
   const trunkH = (kind === 'zelkova' ? 2.8 : 2.4) * s;
-  k.cyl(INK.woodDark, x, y + trunkH / 2, z, 0.14 * s, 0.24 * s, trunkH, 6);
+  const o = treeGroup(k, x, z);
+  k.cyl(INK.woodDark, x, y + trunkH / 2, z, 0.14 * s, 0.24 * s, trunkH, 6, o);
   const color = kind === 'ginkgo' ? 0xe6b83c : kind === 'cherry' ? 0xd88a7a : 0x6f9a4e;
   const n = kind === 'ginkgo' ? 4 : 5;
   for (let i = 0; i < n; i++) {
     const a = r() * Math.PI * 2;
     const rad = (kind === 'ginkgo' ? 1.05 : 1.5) * s * (0.85 + r() * 0.3);
     const spread = kind === 'ginkgo' ? 0.5 : 1.1;
-    k.mesh(new THREE.IcosahedronGeometry(rad, 1), color, x + Math.cos(a) * spread * s, y + trunkH + (kind === 'ginkgo' ? 0.4 + i * 0.75 : 0.5 + (i % 2) * 0.9) * s, z + Math.sin(a) * spread * s);
+    k.mesh(new THREE.IcosahedronGeometry(rad, 1), color, x + Math.cos(a) * spread * s, y + trunkH + (kind === 'ginkgo' ? 0.4 + i * 0.75 : 0.5 + (i % 2) * 0.9) * s, z + Math.sin(a) * spread * s, o);
   }
   k.solid(x, y + trunkH / 2, z, 0.25 * s, trunkH / 2, 0.25 * s);
 }
@@ -330,16 +336,17 @@ export function tree(k: CityKit, x: number, z: number, kind: 'ginkgo' | 'zelkova
 // it to near the ground, a few lighter ones at the front.
 function willow(k: CityKit, x: number, z: number, r: () => number): void {
   const y = 0.12;
-  k.cyl(INK.woodDark, x, y + 1.5, z, 0.14, 0.24, 3.0, 6);
+  const o = treeGroup(k, x, z);
+  k.cyl(INK.woodDark, x, y + 1.5, z, 0.14, 0.24, 3.0, 6, o);
   for (const [dx, dz, s] of [[0, 0, 1.5], [0.6, 0.3, 1.1], [-0.6, -0.2, 1.0]] as const) {
-    const m = k.mesh(new THREE.IcosahedronGeometry(s, 1), 0x8aa858, x + dx, y + 3.6, z + dz);
+    const m = k.mesh(new THREE.IcosahedronGeometry(s, 1), 0x8aa858, x + dx, y + 3.6, z + dz, o);
     m.scale.set(1.1, 0.55, 1.1);
   }
   for (let i = 0; i < 22; i++) {
     const a = (i / 22) * Math.PI * 2 + r() * 0.2;
     const rad = 1.2 + r() * 0.6;
     const len = 1.8 + r() * 1.1;
-    k.box(i % 3 ? 0x7f9e52 : 0xa3bd6c, x + Math.cos(a) * rad, y + 3.4 - len / 2, z + Math.sin(a) * rad, 0.05, len, 0.26, { rot: [0, -a, Math.sin(i) * 0.06], collide: false });
+    k.box(i % 3 ? 0x7f9e52 : 0xa3bd6c, x + Math.cos(a) * rad, y + 3.4 - len / 2, z + Math.sin(a) * rad, 0.05, len, 0.26, { ...o, rot: [0, -a, Math.sin(i) * 0.06], collide: false });
   }
   k.solid(x, y + 1.5, z, 0.24, 1.5, 0.24);
 }

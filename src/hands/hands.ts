@@ -239,6 +239,8 @@ export class Hands {
   land(v: number): void { this.landDip += Math.min(0.09, v * 0.012); }
   jump(): void { this.jumpLift = 0.05; }
   dash(): void { this.dashT = 0.3; }
+  // The hand guard is up (src/combat/guard.ts): both fists come up before the face.
+  guarding = false;
   pulse(amount: number): void { this.pulseT = Math.max(this.pulseT, amount); }
   // Shows aura in the fists for this frame, at `amount` (0 to 1).
   flare(color: number, amount: number): void { this.flareColor.set(color); this.flareAmt.want = Math.max(this.flareAmt.want, amount); }
@@ -275,7 +277,7 @@ export class Hands {
     });
     if (ended) this.onEvent?.('end');
     if (!this.playing) {
-      const base = this.debugPose ? (typeof this.debugPose === 'string' ? POSES[this.debugPose] : this.debugPose) : sprinting ? POSES.sprint : this.dashT > 0 ? POSES.guard : speed > 1 ? POSES.rest : POSES.restLow;
+      const base = this.debugPose ? (typeof this.debugPose === 'string' ? POSES[this.debugPose] : this.debugPose) : this.guarding ? POSES.handGuard : sprinting ? POSES.sprint : this.dashT > 0 ? POSES.guard : speed > 1 ? POSES.rest : POSES.restLow;
       for (const h of this.hands) poseSpring(h, base, this.debugPose ? 400 : 70, this.debugPose ? 30 : 13);
     }
 

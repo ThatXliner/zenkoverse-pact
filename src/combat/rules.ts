@@ -90,6 +90,48 @@ export const FIGHT = {
   // A boss takes this share of a bare-hand blow, and runs on its posture instead of hitstun.
   bossShare: 0.6,
 
+  // Z (issue #130): hold to block, tap to parry, as in Fluid. A hand guard,
+  // apart from Aura Expansion on F. It covers the front: `guardArc` radians
+  // either side of the aim (60°, a 120° front), and a blow from further round
+  // goes through.
+  guardArc: Math.PI / 3,
+  // Blocking fills a meter of `guardMeterSize` by this much a point of damage
+  // blocked, and it drains by `guardRegenPerFrame` while the guard is down.
+  // Full, the guard breaks and the body is dizzy for `guardBreakFrames`:
+  // patience is answered by pressure.
+  guardMeterSize: 100,
+  guardFillPerBlockedDamage: 2.2,
+  guardRegenPerFrame: 0.25,
+  guardBreakFrames: 80,
+  // The feet under a raised guard, as a share of the walk.
+  guardWalk: 0.45,
+  // A guard parries from the frame it is pressed, for `parryWindow` frames.
+  // Let go within `parryTap` frames and it is a committed parry: if nothing
+  // comes, the hands stay open `parryWhiffLag` frames more, counted from the
+  // press (a missed parry must cost something). Held on, it is a block from
+  // then, with no lag.
+  parryWindow: 10,
+  parryTap: 8,
+  parryWhiffLag: 10,
+  // A parried attacker reels for this many frames. For `parryCounterFrames`
+  // the parrier's next hit on them opens a counter combo: every hit of it
+  // deals `parryPunishDamage` times, skipping the combo's falloff, and the
+  // opening hit knocks `parryPunishKnockback` times as far.
+  parryStunOnAttacker: 56,
+  parryPunishDamage: 1.5,
+  parryPunishKnockback: 1.25,
+  parryCounterFrames: 120,
+  // After a parry, blows pass through the parrier for this many frames.
+  parryGraceFrames: 10,
+  // Z in a blow's windup takes the blow back for a guard (or a parry), free.
+  guardCancelWindup: true,
+  // The dash on C is the dodge: `dodgeIFrames` frames strikes pass through,
+  // `dodgeRecovery` more before the hands are free, and `dodgeCooldown`
+  // after that before the next.
+  dodgeIFrames: 14,
+  dodgeRecovery: 4,
+  dodgeCooldown: 16,
+
   // A Technique cast's windup takes this many light blows for their damage
   // and still comes out; a heavy blow, or one light more, stops it (Fluid's
   // `windupArmor: 'specials'`). Pressing first should win against a jab.

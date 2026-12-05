@@ -10,6 +10,7 @@ import { wagerUi, type WagerCall } from '../../techniques/wagers';
 import { declareUi } from '../../techniques/declarations';
 import { combatUi } from '../../combat/combat';
 import { yardUi, type FrameCard } from '../../combat/yard';
+import { guardUi } from '../../combat/guard';
 import { clashUi } from '../../combat/clash';
 import { auraUi } from '../../combat/aura';
 import { cutsceneUi } from '../../cutscene/cutscene';
@@ -119,10 +120,11 @@ function Vitals({ game }: { game: Game }) {
   const field = auraUi.field.value;
   const st = appState.value.kind;
   const busy = st === 'encounter' || st === 'drill' || st === 'rooftop' || !!combatUi.boss.value;
-  const calm = hp >= 0.999 && strain <= 0.02 && (kit.gauge?.value.value ?? 0) <= 0.02 && field.state === 'ready' && !busy && !field.guardBroken;
+  const calm = hp >= 0.999 && strain <= 0.02 && (kit.gauge?.value.value ?? 0) <= 0.02 && field.state === 'ready' && !busy && !field.guardBroken && guardUi.state.value === 'down' && guardUi.left.value >= 0.999;
   return (
     <div class={`vitals ${calm ? 'calm' : ''}`}>
       <Meter label="Health" jp="体" value={hp} cls={`health${hp < 0.3 ? ' low' : ''}${combatUi.mending.value ? ' mend' : ''}`} />
+      <GuardMeter />
       <Meter label={kit.resource.name} jp={kit.glyph} value={techUi.resource.value} color={hex(kit.color)} cls="resource" />
       {strain > 0.02 && <Meter label="Strain" jp="疲" value={strain} cls="strain" />}
       {kit.gauge && kit.gauge.value.value > 0.02 && <Meter label={kit.gauge.name} jp={kit.gauge.glyph} value={Math.min(1, kit.gauge.value.value)} cls={`gauge gauge-${kit.id}${kit.gauge.value.value >= 1 ? ' over' : ''}`} />}
@@ -130,6 +132,15 @@ function Vitals({ game }: { game: Game }) {
       <AuraMeter />
     </div>
   );
+}
+
+// The hand guard on Z, under health while it is raised or has taken blows:
+// what is left of it before it breaks, and "Dizzy" while it is broken.
+function GuardMeter() {
+  const left = guardUi.left.value, st = guardUi.state.value;
+  if (st === 'down' && left >= 0.999) return null;
+  const dizzy = st === 'dizzy';
+  return <Meter label="Guard" jp="守" value={dizzy ? 0 : left} text={dizzy ? 'Dizzy' : undefined} cls={`guard${st !== 'down' && !dizzy ? ' up' : ''}${dizzy ? ' dizzy' : left < 0.3 ? ' low' : ''}`} />;
 }
 
 function Abilities({ game }: { game: Game }) {

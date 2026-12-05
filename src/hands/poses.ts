@@ -101,6 +101,9 @@ export const POSES = {
   snapped: { pos: [0.19, -0.19, -0.39], rot: [0.45, 0.15, -1.75], fingers: snapped, spread: 0.05 },
   quietSpread: { pos: [0.26, -0.17, -0.42], rot: [1.05, 0.4, -0.25], fingers: open, spread: 0.5 },
   guard: { pos: [0.17, -0.19, -0.37], rot: [0.55, 0.35, -1.2], fingers: fist, spread: 0 },
+  // The hand guard (src/combat/guard.ts): both fists up at the chin, forearms
+  // standing before the face, the middle of the view left clear between them.
+  handGuard: { pos: [0.12, -0.1, -0.32], rot: [1.0, 0.3, -1.3], fingers: fist, spread: 0 },
   raiseHigh: { pos: [0.24, -0.04, -0.36], rot: [1.1, 0.4, -0.2], fingers: open, spread: 0.45 },
   crossChest: { pos: [-0.04, -0.21, -0.34], rot: [0.2, 1.2, -1.2], fingers: fist, spread: 0 },
   flat: { pos: [0.2, -0.22, -0.42], rot: [0.1, 0.2, 0.15], fingers: open, spread: 0.2 },

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Physics, RAPIER, GROUP_PLAYER, GROUP_WORLD, GROUP_PROP, SKIN, groups } from '../physics/world';
 import type { Input } from '../app/input';
+import { FIGHT } from '../combat/rules';
 
 export interface MoveEvents {
   onStep(speed: number, surface: string): void;
@@ -51,6 +52,8 @@ export class PlayerController {
   speedScale = 1;
   // Someone else's aura field bearing down (src/combat/aura.ts).
   fieldScale = 1;
+  // A raised hand guard (src/combat/guard.ts) slows the feet.
+  guardScale = 1;
   canDash = true;
   dashCooldown = 0;
   dashTimer = 0;
@@ -127,7 +130,7 @@ export class PlayerController {
     this.wish.copy(wish);
     if (this.wish.lengthSq() > 1) this.wish.normalize();
     const footing = this.footing;
-    const targetSpeed = (wantsSprint ? 6.6 : 4.1) * this.speedScale * this.fieldScale;
+    const targetSpeed = (wantsSprint ? 6.6 : 4.1) * this.speedScale * this.fieldScale * this.guardScale;
     const planar = new THREE.Vector3(this.velocity.x, 0, this.velocity.z);
     // Reversing at speed, the body has to brake its own weight first: the
     // pivot takes a beat longer than starting from a standstill.
@@ -148,7 +151,8 @@ export class PlayerController {
     } else if (input.hit('dash') && this.canDash && this.dashCooldown <= 0 && !locked) {
       this.dashDir.copy(wish.lengthSq() > 0.01 ? wish.clone().normalize() : facing);
       this.dashTimer = 0.17;
-      this.dashCooldown = 1.0;
+      // The dash is the fight's dodge: its frames and cooldown are the rules'.
+      this.dashCooldown = (FIGHT.dodgeIFrames + FIGHT.dodgeRecovery + FIGHT.dodgeCooldown) / FIGHT.hz;
       this.velocity.y = Math.max(this.velocity.y, 0.5);
       this.events.onDash();
     }

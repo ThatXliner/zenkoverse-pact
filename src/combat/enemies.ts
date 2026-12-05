@@ -12,6 +12,7 @@ import { DANGER, Echo, Fuse, GHOST } from './bosses';
 import { kindle } from '../techniques/ignition';
 import type { Mark } from '../techniques/mark';
 import { FIGHT, type MeleeWeight } from './rules';
+import { stars } from './guard';
 
 // 'rival' is another player in an online room (src/net/remote.ts): no AI, its
 // body follows the network and its hits go to the server.
@@ -90,7 +91,7 @@ class HealthBar {
   dispose(): void { this.back.removeFromParent(); this.fill.removeFromParent(); }
 }
 
-type State = 'idle' | 'chase' | 'windup' | 'strike' | 'recover' | 'stagger' | 'hitstun' | 'knocked' | 'dead' | 'cast';
+type State = 'idle' | 'chase' | 'windup' | 'strike' | 'recover' | 'stagger' | 'hitstun' | 'reeling' | 'knocked' | 'dead' | 'cast';
 
 export class Enemy {
   readonly avatar: Avatar;
@@ -125,6 +126,9 @@ export class Enemy {
   // bare hands pass through this body.
   hitstun = 0;
   evade = 0;
+  // Combat frames left reeling from a blow the player parried.
+  reel = 0;
+  private starT = 0;
   readonly combo = { hits: 0, stun: 0, damage: 0 };
   // Seconds left giving ground before a blow it saw gathering.
   private wary = 0;
@@ -303,9 +307,24 @@ export class Enemy {
   // `n` frames after the hit.
   fightFrame(): void {
     if (this.evade > 0) this.evade--;
+    if (this.state !== 'reeling') this.reel = 0;
+    else if (--this.reel <= 0 && this.alive) { this.setState('chase'); this.attackCd = Math.max(this.attackCd, 0.5); }
     if (this.hitstun > 0) { this.hitstun--; return; }
     if (this.state === 'hitstun' && this.alive) this.setState('chase');
     if (this.combo.hits) this.combo.hits = this.combo.stun = this.combo.damage = 0;
+  }
+
+  // The player parried this body's blow: it is thrown open and reels for
+  // `frames` combat frames, pushed back at `push`, doing nothing. A bare-hand
+  // blow that lands on it holds it in hitstun as usual.
+  parried(frames: number, push: THREE.Vector3): void {
+    if (!this.alive || this.def.ai === 'dummy' || this.def.ai === 'rival') return;
+    this.lungeLeft = 0;
+    this.setState('reeling');
+    this.reel = frames;
+    this.starT = 0;
+    this.velocity.x += push.x; this.velocity.z += push.z;
+    this.avatar.playOneShot('Hit_Head');
   }
 
   // A heavy blow gathering in front of this body: one that can swing first
@@ -498,6 +517,10 @@ export class Enemy {
         case 'hitstun':
           // Held by the fight's frames; it lets go in fightFrame.
           break;
+        case 'reeling':
+          // Held by the fight's frames too, with stars turning over the head.
+          if ((this.starT -= dt) <= 0) { this.starT = 0.07; stars(g, this.position.clone().add(new THREE.Vector3(0, this.height + 0.25, 0)), g.clock.time); }
+          break;
         case 'knocked':
           if (this.grounded && this.t > 0.6 && Math.hypot(this.velocity.x, this.velocity.z) < 1) { this.setState('recover'); this.steady = STEADY; }
           break;
@@ -509,7 +532,7 @@ export class Enemy {
       }
     }
     this.foresee(sensed && !this.run && this.state === 'chase' && this.locked <= 0 && def.ai !== 'dummy' && this.attackCd < AURA.sense.lead && dist <= reachOf(atk) + 1.5);
-    if (this.state === 'knocked' || this.state === 'hitstun') {
+    if (this.state === 'knocked' || this.state === 'hitstun' || this.state === 'reeling') {
       // Thrown: no footing in the air, and on the ground a skid that the
       // feet fight with steps until it stops, rather than a glide.
       const v = Math.hypot(this.velocity.x, this.velocity.z);
@@ -630,12 +653,12 @@ export class Enemy {
     const fwd = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
     const c = this.center();
+    // The player's guard, parry and dodge have their say first (src/combat/guard.ts).
     if (inAttack(a, this.position, this.yaw, g.player.position)) {
-      const dealt = g.combat.hurtPlayer(this.dmg * a.dmg, { from: c, kinetic: true });
-      if (dealt > 0) {
-        g.vfx.burst(g.player.position.clone().add(new THREE.Vector3(0, 1.1, 0)), a.heavy ? 10 : 5, 'spark', a.heavy ? 5 : 3.5, 0xfff0d0, fwd);
-        g.fight.castStruck(!!a.heavy);
-      }
+      const { outcome, dealt } = g.fight.guard.take({ from: c, damage: this.dmg * a.dmg, heavy: !!a.heavy, by: this });
+      if (dealt > 0) g.vfx.burst(g.player.position.clone().add(new THREE.Vector3(0, 1.1, 0)), a.heavy ? 10 : 5, 'spark', a.heavy ? 5 : 3.5, 0xfff0d0, fwd);
+      // Turned back: the blow stops where it is, its lunge and its echo with it.
+      if (outcome === 'parried') return;
     }
     if (a.lunge) {
       this.lungeLeft = 0.16;

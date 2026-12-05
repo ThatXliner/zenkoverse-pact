@@ -42,6 +42,7 @@ import type { EyeId } from '../eyes/registry';
 import { eyeUi } from '../eyes/ui';
 import { meleeUi, type BlowLog } from '../combat/fight';
 import { FIGHT, blockstunOf, comboScale, stunOf, timing } from '../combat/rules';
+import { guardUi, type GuardLog } from '../combat/guard';
 import { yardUi, type FrameCard } from '../combat/yard';
 import type { Enemy } from '../combat/enemies';
 
@@ -200,9 +201,19 @@ export interface FightView {
   scaleAt: number[];
   cap: number;
   remotes: { id: number; gesture: string | null; performing: boolean }[];
+  // The hand guard (src/combat/guard.ts): what it is doing, its meter, the
+  // dodge's frame, whether strikes pass through now, the parried body still
+  // open to a counter, every strike's outcome, what the HUD shows, and the
+  // rules it runs on.
+  guard: {
+    state: string; frame: number | null; left: number | null; fresh: boolean | null; parrying: boolean; meter: number;
+    dodge: number | null; evading: boolean; dashCooldown: number; counterOn: string | null; counterLeft: number;
+    log: GuardLog[]; hud: { left: number; state: string; meter: boolean; text: string | null; mark: boolean; stance: string | null; hands: boolean };
+    rules: Record<string, number>;
+  };
 }
 
-export interface BodyView { key: string; state: string; hp: number; at: [number, number, number]; guardBroken: number; hitstun: number; evade: number; combo: { hits: number; stun: number; damage: number } }
+export interface BodyView { key: string; state: string; reel: number; hp: number; at: [number, number, number]; guardBroken: number; hitstun: number; evade: number; combo: { hits: number; stun: number; damage: number } }
 
 export interface NetView {
   id: number | null;
@@ -360,7 +371,7 @@ export function installDebug(game: Game): void {
     auraReady() { if (!game.aura.field.open) game.aura.field.reset(); },
     fight() {
       const m = game.fight, f = game.aura.field;
-      const body = (e: Enemy): BodyView => ({ key: e.key, state: e.state, hp: e.hp, at: [e.position.x, e.position.y, e.position.z], guardBroken: e.guardBroken, hitstun: e.hitstun, evade: e.evade, combo: { ...e.combo } });
+      const body = (e: Enemy): BodyView => ({ key: e.key, state: e.state, reel: e.reel, hp: e.hp, at: [e.position.x, e.position.y, e.position.z], guardBroken: e.guardBroken, hitstun: e.hitstun, evade: e.evade, combo: { ...e.combo } });
       return {
         tick: m.tick, blow: m.current, next: m.nextBlow, thrown: m.thrown,
         strike: { cost: m.strikeCost, ok: m.canStrike, pool: f.pool, state: f.state, left: f.left },
@@ -373,6 +384,17 @@ export function installDebug(game: Game): void {
         scaleAt: Array.from({ length: 14 }, (_, i) => comboScale(i)),
         cap: FIGHT.comboStunCap,
         remotes: game.net ? [...game.net.remotes.values()].map((r) => ({ id: r.id, gesture: r.gestureKey, performing: r.avatar.performing })) : [],
+        guard: (() => {
+          const gd = m.guard, s = gd.state;
+          const el = document.querySelector('.meter.guard');
+          return {
+            state: s.kind, frame: 'frame' in s ? s.frame : null, left: 'left' in s ? s.left : null, fresh: 'fresh' in s ? s.fresh : null,
+            parrying: gd.parrying, meter: gd.meter, dodge: gd.dodge, evading: gd.evading, dashCooldown: game.player.dashCooldown,
+            counterOn: gd.counterOn?.key ?? null, counterLeft: gd.counterLeft, log: gd.log.map((l) => ({ ...l })),
+            hud: { left: guardUi.left.value, state: guardUi.state.value, meter: !!el, text: el?.querySelector('.val')?.textContent ?? null, mark: gd.marked, stance: game.avatar.stance, hands: game.hands.guarding },
+            rules: { arc: FIGHT.guardArc, size: FIGHT.guardMeterSize, fill: FIGHT.guardFillPerBlockedDamage, regen: FIGHT.guardRegenPerFrame, breakFrames: FIGHT.guardBreakFrames, window: FIGHT.parryWindow, tap: FIGHT.parryTap, whiff: FIGHT.parryWhiffLag, stun: FIGHT.parryStunOnAttacker, punish: FIGHT.parryPunishDamage, punishKnock: FIGHT.parryPunishKnockback, counter: FIGHT.parryCounterFrames, iFrames: FIGHT.dodgeIFrames, dodgeRecovery: FIGHT.dodgeRecovery, dodgeCooldown: FIGHT.dodgeCooldown, buffer: FIGHT.bufferFrames },
+          };
+        })(),
       };
     },
     stats() {

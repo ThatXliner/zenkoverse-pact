@@ -306,3 +306,6 @@ body.top-view .hud { cursor: none; }
 .hud .abilities { animation-delay: 0.2s; --edge-from: 0 10px; }
 .hud.arriving .captions, .hud.arriving .top-center, .hud.arriving .vitals, .hud.arriving .abilities { animation: none; opacity: 0; }
 @keyframes edge-in { from { opacity: 0; translate: var(--edge-from, 0 -8px); } }
+/* A scene that has ended steps its edges back the way they came, before its page turns. */
+.hud.ending .captions, .hud.ending .top-center, .hud.ending .vitals, .hud.ending .abilities { animation: edge-out 0.5s var(--ease) forwards; }
+@keyframes edge-out { to { opacity: 0; translate: var(--edge-from, 0 -8px); } }

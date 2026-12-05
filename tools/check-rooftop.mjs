@@ -9,7 +9,14 @@
 //   every Pact offer: valid in the schema, shown as a readback sentence, and
 //   never two with the same sacrifice;
 //   the rule that Pacts taken on the roof do not stay in the real book;
-//   the sheets fit the viewport at 1280x720 and 1920x1080.
+//   the sheets fit the viewport at 1280x720 and 1920x1080;
+//   the trial's cuts, played in real time and sampled every frame: from the
+//   title the camera glides down and the run strip and wave 1's name wait for
+//   it to land; a cleared wave is named before its offer opens, over a HUD
+//   that stays under the sheet; the answered sheet lifts off over the next
+//   wave and the key that answered it does not also fire; a defeat holds a
+//   moment with the HUD stepping back; the end screen, a retry, leaving, the
+//   board and leaving mid-run each change scene behind a turned page.
 // Offers and the Eye are taken with real clicks and keys. The
 // ?debug hooks only teleport, switch the camera, give god mode, clear a wave
 // and read state. Wave 1 is fought by a pilot that aims and punches.
@@ -37,11 +44,14 @@ const check = (ok, what) => { if (!ok) failures.push(what); console.log(`  ${ok 
 const shot = (name) => page.screenshot({ path: join(out, `${name}.png`), animations: 'disabled' });
 const status = () => page.evaluate(() => window.game.rooftop.status());
 const offered = [];
+// An answered sheet lifts off for a moment over the next wave; the live one is the other.
+const LIVE_OFFER = '.rt-wrap:not(.leaving) .rt-offer';
 
-async function boot() {
+async function boot(loop = false) {
   await page.goto(`${url}?debug`);
   await page.waitForFunction(() => window.game?.game?.ready, null, { timeout: 180000 });
-  await page.evaluate(() => window.game.loop(false));
+  await page.waitForFunction(() => document.activeElement?.textContent === 'Begin', null, { timeout: 60000 });
+  if (!loop) await page.evaluate(() => window.game.loop(false));
   await page.waitForTimeout(300);
 }
 
@@ -59,7 +69,8 @@ const bookState = () => page.evaluate(() => { const b = window.game.game.book; r
 const family = (tag) => (tag === 'body:noMove' ? 'trigger:still' : tag);
 
 async function readOffers(label) {
-  const cards = await page.locator('.rt-offer').evaluateAll((els) => els.map((e) => ({ id: e.dataset.pact, slot: e.dataset.slot, tags: e.dataset.tags.split(',').filter(Boolean), text: e.querySelector('.rt-read').textContent, name: e.querySelector('h3').textContent, foot: e.querySelector('.rt-foot i').textContent })));
+  await page.locator('.rt-wrap.leaving').waitFor({ state: 'detached', timeout: 2000 }).catch(() => undefined);
+  const cards = await page.locator(LIVE_OFFER).evaluateAll((els) => els.map((e) => ({ id: e.dataset.pact, slot: e.dataset.slot, tags: e.dataset.tags.split(',').filter(Boolean), text: e.querySelector('.rt-read').textContent, name: e.querySelector('h3').textContent, foot: e.querySelector('.rt-foot i').textContent })));
   const valid = await page.evaluate(() => window.game.rooftop.offers());
   check(cards.length === 3, `${label}: three Pacts are offered`);
   check(valid.length === cards.length && valid.every((v) => v.valid), `${label}: every offer is valid in the Pact schema`);
@@ -76,7 +87,7 @@ async function readOffers(label) {
 
 async function fits(label) {
   const r = await page.evaluate(() => {
-    const sheet = document.querySelector('.rt-sheet');
+    const sheet = document.querySelector('.rt-wrap:not(.leaving) .rt-sheet');
     if (!sheet) return null;
     const b = sheet.getBoundingClientRect();
     const scroller = [...sheet.querySelectorAll('.rt-cards, .rt-stats')][0];
@@ -206,12 +217,12 @@ async function victoryRun(camera, viewport) {
       const hp = (await status()).hp;
       if (w > 1) check(Math.abs(hp - 65) < 0.01, `${tag}: wave ${w} heals 35% of maximum health (${hp.toFixed(0)}/100 from 30)`);
       if (w === 3) {
-        const eyes = await page.locator('.rt-offer.eye').count();
-        const locked = await page.locator('.rt-offer.eye.locked').count();
+        const eyes = await page.locator(`${LIVE_OFFER}.eye`).count();
+        const locked = await page.locator(`${LIVE_OFFER}.eye.locked`).count();
         check(eyes === 5 && locked === 1, `${tag}: the Eye offer comes after wave 3 (${eyes} Eyes, ${locked} locked)`);
         await fits(`${tag} Eye offer`);
         if (camera === 'top') await shot('eye-offer');
-        await page.locator('.rt-offer.eye[data-eye="horizon"]').click();
+        await page.locator(`${LIVE_OFFER}.eye[data-eye="horizon"]`).click();
         check((await status()).eye === 'horizon', `${tag}: the Horizon Eye is installed`);
         // The installation plays over the sheet and ends on its own, or on a key.
         await page.locator('.eye-install').waitFor({ state: 'detached', timeout: 5000 }).catch(() => undefined);
@@ -220,14 +231,16 @@ async function victoryRun(camera, viewport) {
       if (w === 1) { await fits(`${tag} Pact offer`); if (camera === 'top') await shot('pact-offer'); }
       const pickIdx = (w + (camera === 'first' ? 1 : 0)) % 3;
       if (w % 2 === 0) await page.keyboard.press(String(pickIdx + 1));
-      else await page.locator('.rt-offer').nth(pickIdx).click();
+      else await page.locator(LIVE_OFFER).nth(pickIdx).click();
       const taken = cards[pickIdx];
       const bound = await page.evaluate(({ slot, id }) => { const b = window.game.game.book; return { id: b.binding(slot), inscribed: !!b.inscribed.value.find((p) => p.id === id && p.inscribed) }; }, taken);
       check(bound.id === taken.id && bound.inscribed, `${tag}: "${taken.name}" is inscribed and bound to its key`);
       const st = await status();
       check(st.app === 'rooftop' && st.wave === w + 1, `${tag}: wave ${w + 1} begins after the Pact`);
     } else {
-      check(await stepUntil("g.rooftop.status().app === 'rooftop-end'", 60 * 6), `${tag}: clearing wave 8 ends the run in victory`);
+      const ended = await stepUntil("g.rooftop.status().stage === 'ending'", 60 * 6) && await stepUntil('false', 4)
+        .then(() => page.waitForFunction(() => window.game.state() === 'rooftop-end', null, { timeout: 3000 })).then(() => true, () => false);
+      check(ended, `${tag}: clearing wave 8 ends the run in victory`);
     }
   }
 
@@ -253,7 +266,9 @@ async function defeatRun(camera, viewport) {
   await page.setViewportSize(viewport);
   await page.evaluate(() => window.game.loop(false));
   await page.evaluate((c) => { const g = window.game; g.god(false); g.rooftop.begin(); g.camera(c); g.step(6); }, camera);
-  const reached = await stepUntil("g.rooftop.status().app === 'rooftop-end'", 60 * 70, 10);
+  // The run is lost, the player is held down a moment, then the page turns to the end screen.
+  const reached = await stepUntil("g.rooftop.status().stage === 'ending'", 60 * 70, 10) && await stepUntil('false', 80)
+    .then(() => page.waitForFunction(() => window.game.state() === 'rooftop-end', null, { timeout: 3000 })).then(() => true, () => false);
   check(reached, `${tag}: standing still loses the run`);
   const end = await page.evaluate(() => ({ lose: !!document.querySelector('.rt-sheet.end.lose'), waves: document.querySelector('[data-stat=waves]').textContent, pacts: document.querySelector('[data-stat=pacts]').textContent, text: document.querySelector('.rt-sheet.end').textContent }));
   check(end.lose && /敗北/.test(end.text), `${tag}: the end screen reads defeat`);
@@ -261,14 +276,197 @@ async function defeatRun(camera, viewport) {
   await fits(`${tag} end screen`);
   if (camera === 'third') await shot('end-defeat');
   await page.getByRole('button', { name: 'Climb again' }).click();
+  await page.waitForFunction(() => window.game.state() === 'rooftop', null, { timeout: 3000 }).catch(() => undefined);
   const st = await status();
   check(st.app === 'rooftop' && st.wave === 1 && st.hp === 100, `${tag}: "Climb again" starts a fresh run at full health`);
   await page.getByRole('button', { name: 'Climb again' }).waitFor({ state: 'detached', timeout: 2000 }).catch(() => undefined);
 }
 
+// ------------------------------------------------- the cuts, in real time
+
+// Every animation frame while sampling: the state, the trial's stage, the
+// camera's arrival, the run strip, the banner, the HUD, the offer sheets, the
+// page turn, the place title and the input the game would act on.
+await page.addInitScript(() => {
+  window.__frames = [];
+  window.__sampling = false;
+  const tick = () => {
+    if (window.__sampling && window.game?.game?.ready) {
+      const G = window.game.game;
+      const strip = document.querySelector('.rt-strip');
+      window.__frames.push({
+        t: performance.now(), state: window.game.state(), stage: window.game.rooftop.status().stage,
+        arriving: !!document.querySelector('.hud.arriving'),
+        strip: strip ? Number(getComputedStyle(strip).opacity) : null,
+        banner: document.querySelector('.hud .banner .small')?.textContent ?? null,
+        hud: !!document.querySelector('.hud'), ending: !!document.querySelector('.hud.ending'),
+        leaving: !!document.querySelector('.rt-wrap.leaving'), sheet: !!document.querySelector('.rt-wrap:not(.leaving)'),
+        curtain: document.querySelector('.curtain')?.dataset.phase ?? null,
+        place: document.querySelector('.place-title .en')?.textContent ?? null,
+        input: G.input.enabled,
+      });
+    }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+});
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const sample = (on) => page.evaluate((on) => { window.__sampling = on; if (on) window.__frames = []; }, on);
+const frames = async () => { const f = await page.evaluate(() => window.__frames); await sample(false); return f; };
+const secs = (f, a, b) => ((f[b].t - f[a].t) / 1000).toFixed(2);
+
+// A scene change behind a turned page: the page covers the old scene, the new
+// one arrives under it, the page lifts off it and is gone.
+function turned(f, from, to, what) {
+  const closing = f.filter((x) => x.curtain === 'closing');
+  check(closing.length > 0 && closing.every((x) => x.state === from), `${what}: the page covers the ${from} screen before it changes (${closing.length} frames)`);
+  const swap = f.findIndex((x) => x.state === to);
+  check(swap >= 0 && f[swap].curtain === 'closed', `${what}: ${to} arrives under the covered page (${swap >= 0 ? f[swap].curtain : 'never'})`);
+  check(f.some((x) => x.state === to && x.curtain === 'opening') && f.at(-1).curtain === null, `${what}: the page lifts off it and is gone`);
+}
+
+async function transitions() {
+  console.log('\nthe cuts: from the title, the camera comes down onto the roof');
+  await boot(true);
+  await page.getByRole('button', { name: 'Rooftop', exact: true }).click();
+  await page.locator('.card', { hasText: 'Recoil' }).click();
+  await sample(true);
+  await page.getByRole('button', { name: 'Climb to the rooftop' }).click();
+  await sleep(3800);
+  {
+    const f = (await frames()).filter((x) => x.state === 'rooftop');
+    const glide = f.filter((x) => x.arriving);
+    const landed = f.findIndex((x) => !x.arriving);
+    check(glide.length > 10 && landed > 0, `the camera glides down from the title (${glide.length} frames), not a cut`);
+    check(glide.every((x) => !x.strip), `the run strip waits with the HUD's edges while it comes down (opacity up to ${Math.max(0, ...glide.map((x) => x.strip ?? 0)).toFixed(2)})`);
+    check(f.slice(landed).some((x) => x.strip === 1), 'and is in once the camera has landed');
+    check(glide.every((x) => !/Wave 1 of 8/.test(x.banner ?? '')), 'wave 1 is not named over the courtyard while the camera is still coming down');
+    const named = f.findIndex((x) => /Wave 1 of 8 · Academy Exam/.test(x.banner ?? ''));
+    check(named >= landed && named > 0 && f[named].t - f[landed].t < 400, `wave 1 is named as the camera lands (${named > 0 && landed > 0 ? secs(f, landed, named) : '?'} s after)`);
+    const top = await page.evaluate(() => window.game.game.cam.mode);
+    check(top === 'top', `the view it lands in is top-down (${top})`);
+  }
+
+  console.log('\nthe cuts: a wave cleared, the offer');
+  await page.evaluate(() => window.game.god(true));
+  await sample(true);
+  await page.evaluate(() => window.game.rooftop.clearWave());
+  await page.waitForFunction(() => window.game.state() === 'rooftop-offer', null, { timeout: 8000 });
+  await sleep(900);
+  {
+    const f = await frames();
+    const said = f.findIndex((x) => x.state === 'rooftop' && /Wave 1 of 8 · cleared/.test(x.banner ?? ''));
+    const offer = f.findIndex((x) => x.state === 'rooftop-offer');
+    check(said >= 0 && offer > said && f[offer].t - f[said].t > 800, `the cleared wave is named before its offer opens (${said >= 0 && offer > 0 ? secs(f, said, offer) : '?'} s before)`);
+    const under = f.slice(offer);
+    check(under.every((x) => x.hud && x.strip !== null), 'the HUD and the run strip stay under the offer sheet instead of cutting away');
+  }
+  await sample(true);
+  await page.keyboard.down('Digit1');
+  await sleep(150);
+  const held = await page.evaluate(() => ({ state: window.game.state(), down: [...window.game.game.input.down] }));
+  await page.keyboard.up('Digit1');
+  await sleep(1400);
+  {
+    const f = await frames();
+    check(held.state === 'rooftop' && held.down.length === 0, `the key that took the Pact is not also held in the wave (${held.down.join(', ') || 'nothing held'})`);
+    const out = f.filter((x) => x.leaving);
+    check(out.length > 3 && out.every((x) => x.state === 'rooftop' && !x.sheet), `the answered sheet lifts off over wave 2 as it plays (${out.length} frames)`);
+    const first = f.findIndex((x) => x.leaving), last = f.findLastIndex((x) => x.leaving);
+    check(first >= 0 && f[last].t - f[first].t < 450 && !f.at(-1).leaving, `and is gone within ${first >= 0 ? secs(f, first, last) : '?'} s`);
+    check(f.some((x) => /Wave 2 of 8 · Rooftop Ambush/.test(x.banner ?? '')), 'wave 2 is named as it opens');
+  }
+
+  console.log('\nthe cuts: victory');
+  for (let w = 2; w <= 7; w++) {
+    await page.waitForFunction(() => window.game.rooftop.status().stage === 'fight', null, { timeout: 15000 });
+    await page.evaluate(() => window.game.rooftop.clearWave());
+    await page.waitForFunction(() => window.game.state() === 'rooftop-offer' && document.querySelector('.rt-wrap:not(.leaving) .rt-offer'), null, { timeout: 15000 });
+    await sleep(300);
+    if (await page.locator(`${LIVE_OFFER}.eye`).count()) {
+      await page.keyboard.press('1');
+      await page.locator('.eye-install').waitFor({ state: 'detached', timeout: 8000 }).catch(() => undefined);
+      await page.waitForSelector(`${LIVE_OFFER}:not(.eye)`, { timeout: 5000 });
+      await sleep(300);
+    }
+    await page.keyboard.press('1');
+  }
+  await page.waitForFunction(() => window.game.rooftop.status().stage === 'fight' && window.game.rooftop.status().wave === 8 && window.game.rooftop.status().alive > 0, null, { timeout: 15000 });
+  await sample(true);
+  await page.evaluate(() => window.game.rooftop.clearWave());
+  await page.waitForFunction(() => window.game.state() === 'rooftop-end', null, { timeout: 8000 });
+  await sleep(1000);
+  {
+    const f = await frames();
+    check(f.some((x) => x.state === 'rooftop' && /Wave 8 of 8 · cleared/.test(x.banner ?? '')), 'the last wave is named as cleared on the roof');
+    check(f.some((x) => x.state === 'rooftop' && x.ending), "the HUD's edges step back before the page turns");
+    turned(f, 'rooftop', 'rooftop-end', 'victory');
+  }
+
+  console.log('\nthe cuts: climb again');
+  await sample(true);
+  await page.getByRole('button', { name: 'Climb again' }).click();
+  await sleep(1800);
+  {
+    const f = await frames();
+    turned(f, 'rooftop-end', 'rooftop', 'climb again');
+    check(f.some((x) => /Wave 1 of 8/.test(x.banner ?? '')) && !f.some((x) => x.ending), 'the new run opens at wave 1, named, with the HUD in');
+  }
+
+  console.log('\nthe cuts: defeat');
+  await page.evaluate(() => { window.game.god(false); });
+  await sample(true);
+  await page.evaluate(() => window.game.game.combat.hurtPlayer(9999));
+  await page.waitForFunction(() => window.game.state() === 'rooftop-end', null, { timeout: 8000 });
+  await sleep(1000);
+  {
+    const f = await frames();
+    const down = f.filter((x) => x.state === 'rooftop' && x.stage === 'ending' && x.curtain === null);
+    const span = down.length ? (down.at(-1).t - down[0].t) / 1000 : 0;
+    check(span > 0.7 && span < 1.6, `the player is held down on the roof ${span.toFixed(2)} s before the page turns`);
+    // The frame it falls on already read its input; from the next on, none.
+    check(down.length > 1 && down.slice(1).every((x) => !x.input), `with the controls let go (${down.slice(1).filter((x) => x.input).length} frames still taking input)`);
+    check(down.some((x) => x.ending), "while the HUD's edges step back");
+    turned(f, 'rooftop', 'rooftop-end', 'defeat');
+  }
+
+  console.log('\nthe cuts: from the end screen to the title');
+  await sample(true);
+  await page.getByRole('button', { name: 'Title' }).click();
+  await sleep(1600);
+  turned(await frames(), 'rooftop-end', 'title', 'title');
+
+  console.log('\nthe cuts: onto the roof by the board, and off it from the pause menu');
+  await page.waitForFunction(() => document.activeElement?.textContent === 'Begin', null, { timeout: 10000 });
+  await page.keyboard.press('Enter');
+  await sleep(300);
+  await page.getByRole('button', { name: 'Skip tutorial' }).click();
+  await page.waitForFunction(() => document.querySelector('.place-title'), null, { timeout: 8000 }).catch(() => undefined);
+  await page.evaluate(() => { const g = window.game; g.teleport(g.game.rooftop.arena.consoleAt.toArray()); });
+  await page.waitForFunction(() => /Begin the Rooftop trial/.test(document.querySelector('.prompt')?.textContent ?? ''), null, { timeout: 5000 });
+  const placeShown = await page.evaluate(() => !!document.querySelector('.place-title'));
+  await sample(true);
+  await page.keyboard.press('KeyE');
+  await sleep(1800);
+  {
+    const f = await frames();
+    turned(f, 'explore', 'rooftop', 'the board');
+    check(placeShown && !f.some((x) => x.state === 'rooftop' && x.place), `the yard's place name, on the page when E was pressed (${placeShown}), is not carried onto the trial`);
+  }
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Leave the rooftop' }).waitFor({ timeout: 3000 });
+  await sample(true);
+  await page.getByRole('button', { name: 'Leave the rooftop' }).click();
+  await sleep(1600);
+  turned(await frames(), 'paused', 'explore', 'leave the rooftop');
+}
+
 // ---------------------------------------------------------------- the checks
 
-console.log('title entry');
+await transitions();
+
+
+console.log('\ntitle entry');
 await boot();
 const titleButtons = await page.locator('.menu button').allTextContents();
 check(titleButtons.includes('Rooftop') && !titleButtons.some((t) => /arena/i.test(t)), `the title offers Rooftop and no Arena (classic): ${titleButtons.join(', ')}`);
@@ -300,12 +498,15 @@ await page.evaluate(() => { const g = window.game; g.game.startRun({ skipTutoria
   const prompt2 = await page.locator('.prompt').textContent().catch(() => '');
   check(/Begin the Rooftop trial/.test(prompt2), `the roof shows the prompt "${prompt2}"`);
   await page.keyboard.down('KeyE'); await page.evaluate(() => window.game.step(2)); await page.keyboard.up('KeyE');
+  await page.waitForFunction(() => window.game.state() === 'rooftop', null, { timeout: 3000 }).catch(() => undefined);
+  await page.waitForFunction(() => !document.querySelector('.curtain'), null, { timeout: 3000 }).catch(() => undefined);
   const s = await status();
   check(s.app === 'rooftop' && s.wave === 1, 'E at the board starts the trial');
   await page.keyboard.press('Escape');
   await page.evaluate(() => window.game.step(3));
   check((await status()).app === 'paused', 'Esc pauses the run');
   await page.getByRole('button', { name: 'Leave the rooftop' }).click();
+  await page.waitForFunction(() => window.game.state() === 'explore', null, { timeout: 3000 }).catch(() => undefined);
   const after = await page.evaluate(() => ({ app: window.game.state(), y: window.game.game.player.position.y, stage: window.game.rooftop.status().stage }));
   check(after.app === 'explore' && after.y < 2 && after.stage === 'idle', 'Leave the rooftop returns to the yard');
 }

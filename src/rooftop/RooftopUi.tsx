@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
-import type { Game } from '../app/game';
+import { hud, type Game } from '../app/game';
+import { turnPage } from '../app/curtain';
 import { appState } from '../app/state';
 import { EYES, EYE_IDS, EYE_SIDE } from '../eyes/registry';
 import { eyeUi } from '../eyes/ui';
@@ -8,30 +9,35 @@ import type { TechniqueId } from '../techniques/kit';
 import { slotWords } from '../pacts/readback';
 import { keyLabel } from '../app/keymap';
 import { slotDef } from '../pacts/slots';
-import { rooftopUi, type RunResult } from './rooftop';
+import { rooftopUi, type RunResult, type OfferStep } from './rooftop';
 import { readFor, type Offer } from './offers';
 import { WAVE_COUNT, HEAL_BETWEEN, EYE_AFTER } from './waves';
 import './rooftop.css';
 
 const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
 
+// The strip stays under the offer sheet, so neither cuts it away nor back.
 export function RooftopLayer({ game }: { game: Game }) {
   const st = appState.value;
-  if (st.kind === 'rooftop') return <RunStrip />;
-  if (st.kind === 'paused' && st.resume.kind === 'rooftop') return <RunStrip />;
-  if (st.kind === 'rooftop-offer') return <OfferScreen game={game} />;
+  const leaving = rooftopUi.leaving.value;
+  if (st.kind === 'rooftop') return <><RunStrip />{leaving && <OfferScreen game={game} step={leaving} leaving />}</>;
+  if (st.kind === 'paused' && st.resume.kind === 'rooftop') return <><RunStrip /></>;
+  if (st.kind === 'rooftop-offer') return <><RunStrip /><OfferScreen game={game} step={rooftopUi.offer.value} /></>;
   if (st.kind === 'rooftop-end') return <EndScreen game={game} />;
   return null;
 }
 
+// Arriving from the title, the strip is one of the HUD's edges: it waits for
+// the camera to land and comes in after it. A new wave stamps its number.
 function RunStrip() {
   const run = rooftopUi.run.value;
   const eye = eyeUi.id.value;
+  const waiting = hud.arriving.value;
   if (!run) return null;
   return (
-    <div class="rt-strip" aria-live="polite">
+    <div key={waiting ? 'waiting' : 'in'} class={`rt-strip ${waiting ? 'waiting' : ''} ${hud.ending.value ? 'ending' : ''}`} aria-live="polite">
       <span class="kicker">Rooftop · 屋上</span>
-      <span class="rt-wave"><b>{run.wave}</b> / {run.total}</span>
+      <span class="rt-wave"><b key={run.wave}>{run.wave}</b> / {run.total}</span>
       <span class="rt-title jp">{run.jp} · {run.title}</span>
       <span class="rt-row"><i>{run.left} left</i><i>Score {run.score}</i></span>
       {eye && <span class="rt-eye" style={{ '--c': hex(EYES[eye].color) } as never}>{EYES[eye].jp} {EYES[eye].name}</span>}
@@ -40,24 +46,26 @@ function RunStrip() {
 }
 
 // 1, 2 and 3 pick a card, so a fight does not end with a hunt for the mouse.
-function useDigits(count: number, pick: (i: number) => void) {
+function useDigits(count: number, pick: (i: number) => void, on = true) {
   useLayoutEffect(() => {
-    const on = (e: KeyboardEvent) => { const n = Number(e.key); if (n >= 1 && n <= count) pick(n - 1); };
-    window.addEventListener('keydown', on);
-    return () => window.removeEventListener('keydown', on);
-  }, [count, pick]);
+    if (!on) return;
+    const key = (e: KeyboardEvent) => { const n = Number(e.key); if (n >= 1 && n <= count) pick(n - 1); };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [count, pick, on]);
 }
 
-function OfferScreen({ game }: { game: Game }) {
-  const step = rooftopUi.offer.value;
+// A sheet that is `leaving` was just answered: it lifts off over the
+// resumed fight and takes no more keys, clicks or focus.
+function OfferScreen({ game, step, leaving = false }: { game: Game; step: OfferStep | null; leaving?: boolean }) {
   if (!step) return null;
-  if (step.kind === 'eye') return <EyeStep game={game} vault={step.vault} />;
-  return <PactStep game={game} offers={step.offers} />;
+  if (step.kind === 'eye') return <EyeStep game={game} vault={step.vault} leaving={leaving} />;
+  return <PactStep game={game} offers={step.offers} leaving={leaving} />;
 }
 
-function Shell({ kicker, title, jp, note, children, foot }: { kicker: string; title: string; jp: string; note?: string; children: preact.ComponentChildren; foot?: preact.ComponentChildren }) {
+function Shell({ kicker, title, jp, note, children, foot, leaving }: { kicker: string; title: string; jp: string; note?: string; children: preact.ComponentChildren; foot?: preact.ComponentChildren; leaving: boolean }) {
   return (
-    <div class="rt-wrap">
+    <div class={`rt-wrap ${leaving ? 'leaving' : ''}`} inert={leaving} aria-hidden={leaving || undefined}>
       <div class="rt-sheet" role="dialog" aria-label={title}>
         <header>
           <div class="kicker">{kicker}</div>
@@ -73,17 +81,17 @@ function Shell({ kicker, title, jp, note, children, foot }: { kicker: string; ti
 
 const cleared = () => { const r = rooftopUi.run.value; return r ? r.wave : 0; };
 
-function PactStep({ game, offers }: { game: Game; offers: Offer[] }) {
+function PactStep({ game, offers, leaving }: { game: Game; offers: Offer[]; leaving: boolean }) {
   const first = useRef<HTMLButtonElement>(null);
-  useEffect(() => { first.current?.focus(); }, [offers]);
+  useEffect(() => { if (!leaving) first.current?.focus(); }, [offers, leaving]);
   const pick = (i: number) => game.rooftop.choose(i);
-  useDigits(offers.length, pick);
+  useDigits(offers.length, pick, !leaving);
   const keyName = (p: Offer['pact']) => slotWords(p.slot);
   const gain = (o: Offer) => o.replaces ? (o.stronger ? `Stronger than ${o.replaces}, which it replaces.` : `Replaces ${o.replaces}.`) : o.pact.slot !== 'passive' && slotDef(o.pact.slot).raw === null ? `Adds to ${keyLabel(o.pact.slot)}.` : 'Fills an empty key.';
   return (
     <Shell
       kicker={`Wave ${cleared()} of ${WAVE_COUNT} cleared · health restored by ${Math.round(HEAL_BETWEEN * 100)}%`}
-      title="Choose a Pact" jp="契約"
+      title="Choose a Pact" jp="契約" leaving={leaving}
       note="Each one is a sacrifice the universe reads back to you. The one you take is inscribed on its key and is in force when the next wave begins."
       foot={<><span class="rt-hint"><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> or click to inscribe</span><button class="btn" onClick={() => game.rooftop.skipPact()}>Take none</button></>}
     >
@@ -104,16 +112,16 @@ function PactStep({ game, offers }: { game: Game; offers: Offer[] }) {
   );
 }
 
-function EyeStep({ game, vault }: { game: Game; vault: TechniqueId }) {
+function EyeStep({ game, vault, leaving }: { game: Game; vault: TechniqueId; leaving: boolean }) {
   const first = useRef<HTMLButtonElement>(null);
-  useEffect(() => { first.current?.focus(); }, []);
+  useEffect(() => { if (!leaving) first.current?.focus(); }, [leaving]);
   const open = EYE_IDS.filter((id) => !EYES[id].locked);
   const carried = eyeUi.id.value;
-  useDigits(open.length, (i) => game.rooftop.chooseEye(open[i]!));
+  useDigits(open.length, (i) => game.rooftop.chooseEye(open[i]!), !leaving);
   const held = KITS[vault];
   return (
     <Shell
-      kicker={`Wave ${EYE_AFTER} cleared · an Eye is on offer`} title="Take an Eye" jp="眼"
+      kicker={`Wave ${EYE_AFTER} cleared · an Eye is on offer`} title="Take an Eye" jp="眼" leaving={leaving}
       note={carried
         ? `You carry the ${EYES[carried].name}. Another would take its place in the same socket, and the ${EYES[carried].name} would come out.`
         : `An Eye is a finite physical artifact. Installing one takes the place of your ${EYE_SIDE} eye, for good. You may carry one.`}
@@ -157,9 +165,9 @@ function EndScreen({ game }: { game: Game }) {
         </header>
         <Stats r={r} time={`${mm}:${ss}`} />
         <footer>
-          <button ref={first} class="btn primary" onClick={() => game.rooftop.begin()}>Climb again</button>
-          <button class="btn" onClick={() => game.rooftop.leave('street')}>Back to the street</button>
-          <button class="btn" onClick={() => game.rooftop.leave('title')}>Title</button>
+          <button ref={first} class="btn primary" onClick={() => turnPage(() => game.rooftop.begin())}>Climb again</button>
+          <button class="btn" onClick={() => turnPage(() => game.rooftop.leave('street'))}>Back to the street</button>
+          <button class="btn" onClick={() => turnPage(() => game.rooftop.leave('title'))}>Title</button>
         </footer>
       </div>
     </div>

@@ -50,7 +50,7 @@ export function Hud({ game }: { game: Game }) {
   const root = useRef<HTMLDivElement>(null);
   useBottomBand(root, cut);
   return (
-    <div ref={root} class={`hud ${cine ? 'letterbox' : ''} ${boss && !cut ? 'has-boss' : ''} ${hud.arriving.value ? 'arriving' : ''}`} style={{ '--c': c } as never}>
+    <div ref={root} class={`hud ${cine ? 'letterbox' : ''} ${boss && !cut ? 'has-boss' : ''} ${hud.arriving.value ? 'arriving' : ''} ${hud.ending.value ? 'ending' : ''}`} style={{ '--c': c } as never}>
       <div class={`damage ${flash ? 'hit' : ''}`} />
       {blind > 0 && !cine && <div style={{ position: 'absolute', inset: 0, background: '#000', opacity: Math.min(1, blind / 1.5) }} />}
       {!cut && view !== 'top' && <div class={`reticle ${techUi.cooldowns.value.primary > 0 ? 'hot' : ''} ${third ? 'third' : ''}`} />}

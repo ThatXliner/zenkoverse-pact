@@ -127,6 +127,22 @@ const held = async (frames, every = 1, read) => {
 };
 const letGo = async (n = 1) => { await api((g) => g.hold('secondary', false)); await step(n); };
 
+console.log('\npicked on the title and straight into the yard, the first line runs');
+{
+  // As the run began: no Charge set by the check.
+  const start = await api((g) => g.game.techniques.resource);
+  check(start > 25 && start <= 30, `Electro starts with the static a run builds, not empty (${start.toFixed(1)} Charge)`);
+  await api((g) => { const G = g.game; G.encounters.reset(); g.teleport([0, 0, 9]); g.camera('top'); g.god(true); g.step(10); });
+  await body([0, 0, 5]);
+  await cursorTo([0, 0.9, 5]);
+  await page.mouse.down({ button: 'right' });
+  await step(30);
+  const first = await api((g) => ({ line: g.electro().line, toast: /Out of Charge/.test(document.body.innerText) }));
+  await page.mouse.up({ button: 'right' });
+  await step(2);
+  check(first.line?.ends === 'body' && !first.toast, `the right button's first line reaches the body (${first.line?.ends ?? 'no line'}${first.toast ? ', "Out of Charge"' : ''})`);
+}
+
 console.log('\nthe right button holds a live line from the hand to the cursor');
 await fresh([0, 0, 9], 'top');
 await body([0, 0, 4]);

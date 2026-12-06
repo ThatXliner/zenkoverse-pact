@@ -949,7 +949,8 @@ export const electro: TechniqueKit = {
   blurb: 'Any energy in, only electricity out. A discharge needs a route: a touch, metal, water. You are never insulated from your own current.',
   breadth: 3,
   // The held line pays for itself by the second (DRAIN, DRAIN_PER_METRE).
-  resource: { name: 'Charge', max: 100, regen: 0, startsFull: false, free: ['primary', 'secondary'], holdDrain: 0 },
+  // It starts with the static a run builds, so the first line runs; then it leaks.
+  resource: { name: 'Charge', max: 100, regen: 0, startsFull: false, start: STATIC_CAP, free: ['primary', 'secondary'], holdDrain: 0 },
   strikes: 'secondary',
   primitive: { name: 'Electro', short: 'a static snap', description: 'Turn a little of any energy you hold into a spark. It needs something to touch.' },
   parameters: ['direction', 'range', 'target', 'trigger', 'duration', 'resource', 'body'],

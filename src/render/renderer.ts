@@ -3,6 +3,7 @@ import { EffectComposer, RenderPass, EffectPass, BloomEffect, SMAAEffect, ToneMa
 import type { Quality } from '../app/settings';
 import { patchLightLoop } from './lightLoop';
 import { LightPool, type PoolSize } from './lightPool';
+import { WarpEffect } from './warp';
 import { InkMaskPass, OverlayPass, PageEffect, type InkQuality, type LookId } from './manga';
 import { MANGA } from './tone';
 
@@ -48,6 +49,9 @@ export class Renderer {
   private overlay: OverlayPass;
   private bloom: BloomEffect;
   private chroma: ChromaticAberrationEffect;
+  private bend = new WarpEffect();
+  // Off while nothing bends, so it costs no pass.
+  private bendPass = new EffectPass(this.camera, this.bend);
   private impactFrames = 0;
   private impactHeld = 0;
   private focusT = 0;
@@ -90,6 +94,7 @@ export class Renderer {
     this.composer.addPass(new EffectPass(this.camera, this.bloom, tone, new SMAAEffect()));
     this.page = new PageEffect(this.mask, this.overlay);
     this.composer.addPass(new EffectPass(this.camera, this.page));
+    this.composer.addPass(this.bendPass);
     this.chroma = new ChromaticAberrationEffect({ offset: new THREE.Vector2(0, 0), radialModulation: true, modulationOffset: 0.4 });
     this.composer.addPass(new EffectPass(this.camera, this.chroma));
     this.setQuality('high');
@@ -152,6 +157,11 @@ export class Renderer {
     if (accent) (this.page.u('accent').value as THREE.Color).copy(accent);
   }
   get currentLook(): LookId { return this.lookId; }
+
+  // Space bent round a world point for a moment (see WarpEffect).
+  warp(at: THREE.Vector3, radius: number, pinch: number, twist: number, seconds: number): void {
+    this.bend.add(at, radius, pinch, twist, seconds);
+  }
 
   setChroma(amount: number): void {
     (this.chroma.offset as THREE.Vector2).set(amount, amount * 0.6);
@@ -216,6 +226,8 @@ export class Renderer {
     this.overlay.visible = this.overlayVisible;
     this.page.u('overOn').value = this.overlayVisible ? 1 : 0;
     this.stage(dt);
+    this.bend.stage(this.camera, dt);
+    this.bendPass.enabled = this.bend.active;
     this.gl.info.reset();
     this.gl.clear(true, true, true);
     this.composer.render(dt);

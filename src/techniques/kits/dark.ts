@@ -96,6 +96,8 @@ let striking = false;
 let lastStrike: { e: Enemy; speed: number; t: number } | null = null;
 // The last exit and the motion it was given, for the checks.
 let lastExit: { at: THREE.Vector3; vel: THREE.Vector3 } | null = null;
+// The last cast's big moment, for the frame: a thing caught in flight, or let out fast.
+let bigMoment = false;
 
 export const darkUi = { store: signal<DarkStore[]>([]), next: signal(-1), gate: signal(0) };
 
@@ -120,18 +122,34 @@ function groundUnder(g: Game, at: THREE.Vector3): number {
   return hit ? hit.point.y : at.y;
 }
 
-// A seam opening on `at`, sized to what passes through it, and the air
-// around it: drawn in when something goes in (ink lines and a ring closing on
-// the seam), thrown out when something comes out.
+// A seam opening on `at`, sized to what passes through it, and the space
+// round it: bent in toward the seam and turned when something goes in, thrown
+// out when something comes out; splinters of the dark spiralling in or flung
+// out; ink speed lines in the plane of the page; and its light on what is near.
 function seamAt(g: Game, at: THREE.Vector3, half: THREE.Vector3, life = 0.5, out = false): void {
   const size = Math.max(half.x, half.y, half.z);
-  g.vfx.seam(at, size * 2 + 0.45, size * 3.4 + 0.8, COLOR, life);
-  g.vfx.ring(at.clone(), COLOR, out ? 0.3 : 2.4, out ? 2.6 : 0.2, life * 0.8);
-  for (let k = 0; k < 7; k++) {
-    const a = (k / 7) * Math.PI * 2 + Math.random() * 0.4;
-    const dir = new THREE.Vector3(Math.cos(a), Math.sin(a) * 0.5, Math.sin(a) * 0.9).normalize();
-    const near = at.clone().addScaledVector(dir, size + 0.25), far = at.clone().addScaledVector(dir, size + 1.4 + Math.random() * 0.6);
-    g.vfx.trail(out ? [near, far] : [far, near], INK, 0.07, life * 0.6);
+  const q = g.renderer.camera.quaternion;
+  // In front of the thing as the eye sees it when it goes in, so it passes
+  // into the black; behind it when it comes out, so it comes out of the black.
+  const toEye = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
+  const c = at.clone().addScaledVector(toEye, (out ? -1 : 1) * (size + 0.05));
+  const tall = size * 3.2 + 0.7;
+  // Its lower tip clear of the floor, so the ground does not cut it short.
+  const lift = new THREE.Vector3(0, 1, 0).applyQuaternion(q).y;
+  c.y = Math.max(c.y, groundUnder(g, at) + 0.12 + tall * 0.5 * Math.abs(lift));
+  g.vfx.seam(c, size * 1.7 + 0.3, tall, COLOR, life, undefined, out ? -1 : 1);
+  g.vfx.splinters(c, 10 + Math.round(size * 8), size + 1.0, COLOR, out, life * 0.75);
+  g.renderer.warp(c, size * 1.6 + 1.2, out ? -0.26 : 0.34, out ? -0.35 : 0.55, life * 0.95);
+  g.vfx.flash(c, COLOR, 8, life * 0.4, 3.5);
+  const right = new THREE.Vector3(1, 0, 0).applyQuaternion(q), up = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
+  const n = 9;
+  for (let k = 0; k < n; k++) {
+    const a = ((k + 0.5) / n) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+    // Wider than tall, as the seam is narrow: the lines crowd its sides.
+    const dir = right.clone().multiplyScalar(Math.cos(a) * 1.3).addScaledVector(up, Math.sin(a) * 0.8);
+    const near = at.clone().addScaledVector(dir, size * 0.55 + 0.35), far = at.clone().addScaledVector(dir, size * 0.55 + 1.1 + Math.random() * 0.7);
+    if (out) g.vfx.after(0.06, () => g.vfx.trail([near, far], INK, 0.07, life * 0.45));
+    else g.vfx.trail([far, near], INK, 0.07, life * 0.45);
   }
 }
 
@@ -201,11 +219,14 @@ function seal(ctx: AbilityContext): number {
     if (vel.length() > MAX_SPEED) vel.setLength(MAX_SPEED);
     // Claim it first, online, so it is this player's to take out of the room's world.
     g.props.touch(p);
+    // It is drawn through the slit as the seam opens on it.
+    g.vfx.squeeze(p.mesh, at, false, 0.1, 0.04);
     g.props.seal(p, vel, new THREE.Vector3(w.x, w.y, w.z));
     for (let i = flying.length - 1; i >= 0; i--) if (flying[i]!.prop === p) flying.splice(i, 1);
     store.push({ kind: 'prop', prop: p });
     gate = lockFor(g, p.def.mass);
-    seamAt(g, at, p.half, 0.42);
+    seamAt(g, at, p.half, 0.32);
+    bigMoment = speed > 3;
     if (speed > 3) g.vfx.trail([at.clone().addScaledVector(vel.clone().normalize(), -1.4), at], COLOR, Math.max(p.half.x, p.half.y) * 1.2, 0.3);
     g.audio.play('dark.seal', { at });
     g.drills.notify(p, 'caught');
@@ -299,17 +320,20 @@ function letOut(g: Game, k: Kept, at: THREE.Vector3, potency: number, calm = fal
     if (away.lengthSq() < 1e-4) away.set(1, 0, 0);
     g.combat.hitEnemy(e, 8 * potency, { from: e.position.clone().sub(away.normalize()), knock: 5, lift: 1.2, kind: 'kinetic' });
   }
-  seamAt(g, at, half, 0.5, true);
+  seamAt(g, at, half, 0.4, true);
   if (k.kind === 'prop') {
     const p = k.prop;
     const vel = calm ? new THREE.Vector3() : exitMotion(g, p.sealed?.vel ?? new THREE.Vector3());
     if (calm) p.frozen = 0;
     g.props.unseal(p, at, vel, calm ? new THREE.Vector3() : undefined);
+    // It comes through the slit and spreads to its width as the seam parts.
+    if (!calm) g.vfx.squeeze(p.mesh, at, true, 0.14, 0.09);
     lastExit = { at: at.clone(), vel: vel.clone() };
     // Online, this screen streams it again, out in the world.
     g.props.touch(p);
     if (!calm) flying.push({ prop: p, t: FLIGHT, potency, hit: new Set(), prev: at.clone(), was: vel.length() });
     if (vel.length() > 3) g.vfx.trail([at.clone(), at.clone().addScaledVector(vel.clone().normalize(), 1.6)], COLOR, Math.max(half.x, half.y), 0.25);
+    if (vel.length() > 8) bigMoment = true;
     g.audio.play('dark.summon', { at });
     return;
   }
@@ -635,8 +659,10 @@ export const dark: TechniqueKit = {
   cutscene,
   effects: {
     cast(ctx) {
-      if (ctx.shape === 'seal') { const hits = seal(ctx); return { hits, hitStop: hits ? 0.03 : 0, cameraKick: { fov: 3 } }; }
-      if (ctx.shape === 'summon' || ctx.shape === 'arsenal') { summon(ctx); return { cameraKick: { fov: 5 } }; }
+      bigMoment = false;
+      // A thing caught in flight, or let out fast, gets the page's impact frame.
+      if (ctx.shape === 'seal') { const hits = seal(ctx); return { hits, hitStop: hits ? 0.03 : bigMoment ? 0.07 : 0, impactFrame: bigMoment ? 2 : 0, cameraKick: { fov: bigMoment ? 6 : 3 } }; }
+      if (ctx.shape === 'summon' || ctx.shape === 'arsenal') { summon(ctx); return { hitStop: bigMoment ? 0.05 : 0, impactFrame: bigMoment ? 1 : 0, cameraKick: { fov: bigMoment ? 8 : 5 } }; }
       if (ctx.shape === 'estate') {
         const hits = openEstate(ctx);
         return { hits, hitStop: 0.12, impactFrame: 3, rooted: 1.0, cameraKick: { fov: 12, pitch: 0.03 } };

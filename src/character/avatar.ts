@@ -60,12 +60,14 @@ const WEIGHT = {
 const MAX_CADENCE = 1.6;
 // On a stair the stride shortens and the cadence quickens: at a grade of g
 // (rise over run) a stride is 1 / (1 + STAIR_STRIDE * |g|) of its length on
-// the flat, so the feet fall on the treads and the trailing knee folds rather
-// than reaching back down the flight.
+// the flat, so the feet fall on the treads rather than the trailing leg
+// reaching back down the flight.
 const STAIR_STRIDE = 1.1;
-// Up a stair a foot that has pushed off is drawn up behind the hips, heel
-// toward them, by this many metres per unit of grade.
-const STAIR_FOLD = 0.2;
+// Up a stair the stride moves this many metres forward per unit of grade,
+// for a body 1.78 m tall: the foot lands ahead of the hips on the step above
+// with the knee bent and pushes off under them, so the leading leg lifts the
+// body and the trailing one leaves the step below on a straight leg.
+const STAIR_LEAD = 0.3;
 // How far ahead of and behind the root, for a body 1.78 m tall, the floor is
 // read for the grade, and how fast, per second, the grade follows it.
 const GRADE_REACH = 0.45;
@@ -576,8 +578,8 @@ export class Avatar {
     const travel = new THREE.Vector3(this.lastVel.x, 0, this.lastVel.z);
     if (travel.lengthSq() > 1e-4) travel.normalize(); else travel.set(0, 0, 0);
     const stride = canPlant ? this.strideScale : 1;
-    const fold = canPlant ? STAIR_FOLD * Math.max(0, this.grade) * this.height / 1.78 : 0;
-    if (a && b) { a.sample(ground, base, canPlant, b.stepping, dt, floorAt, travel, stride, fold); b.sample(ground, base, canPlant, a.stepping, dt, floorAt, travel, stride, fold); }
+    const lead = canPlant ? STAIR_LEAD * Math.max(0, this.grade) * this.height / 1.78 : 0;
+    if (a && b) { a.sample(ground, base, canPlant, b.stepping, dt, floorAt, travel, stride, lead); b.sample(ground, base, canPlant, a.stepping, dt, floorAt, travel, stride, lead); }
     // A planted foot ahead of the hips on a floor lower than the root's (the
     // step below, going down a stair) would hang short of it on a straight
     // leg, so the hips come down for it; between footfalls they hold where

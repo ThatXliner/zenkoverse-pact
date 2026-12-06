@@ -80,8 +80,6 @@ const PLANT = {
   toeReach: 0.12,
   // How high the clip lifts a foot before it clears that step in full.
   clear: 0.12,
-  // How far behind the hips a foot in the air is before a climb's fold lifts it in full.
-  foldIn: 0.2,
 };
 
 // A contact point carried further than this in one frame was teleported.
@@ -127,17 +125,17 @@ export class Leg {
   // way, or null where there is none. `travel` is the flat direction the
   // body is going, zero when it stands. `stride` shortens the clip's stride
   // to that part of itself, as on a stair: the foot is drawn toward the hips
-  // along the travel, so a foot behind them comes up under them on a folded
-  // knee instead of reaching back down the flight. `fold` lifts a foot in
-  // the air behind the hips by up to that many metres, heel toward them, as
-  // a climb draws it up toward the next step.
-  sample(groundY: number, base: number, canPlant: boolean, otherStepping: boolean, dt: number, floorAt: ((x: number, z: number) => number | null) | null, travel: THREE.Vector3, stride = 1, fold = 0): void {
+  // along the travel. `lead` then carries the whole stride that many metres
+  // forward along the travel, as up a stair: the foot lands ahead of the
+  // hips on the step above and pushes off under them, instead of landing
+  // under them and pushing off from behind.
+  sample(groundY: number, base: number, canPlant: boolean, otherStepping: boolean, dt: number, floorAt: ((x: number, z: number) => number | null) | null, travel: THREE.Vector3, stride = 1, lead = 0): void {
     this.ankle.getWorldPosition(this.anim);
     this.ankle.getWorldQuaternion(this.animQ);
     this.ball.getWorldPosition(this.ballAnim);
     const hip = this.hip.getWorldPosition(new THREE.Vector3());
-    if (stride < 1) {
-      const along = ((this.anim.x - hip.x) * travel.x + (this.anim.z - hip.z) * travel.z) * (stride - 1);
+    if (stride < 1 || lead) {
+      const along = ((this.anim.x - hip.x) * travel.x + (this.anim.z - hip.z) * travel.z) * (stride - 1) + lead;
       this.anim.addScaledVector(travel, along);
       this.ballAnim.addScaledVector(travel, along);
     }
@@ -179,12 +177,12 @@ export class Leg {
     // its floor however the root moves over it. A foot in the air ahead of
     // the hips looks a little past its toe for a step up, so it rises over
     // the step's nose before it gets there. A foot in the air behind the hips
-    // has pushed off and is coming through with the body, so it is carried
-    // on the body's floor, up a climb or down a descent, and only kept out
-    // of the floor under it. Drawn down to the step below on a climb it
-    // trailed straight-legged down the flight; held up on the step above on
-    // a descent it stuck straight back up it. A foot in the air eases from
-    // floor to floor rather than jumping an edge.
+    // has pushed off: it rides no higher than the body's floor. Up a climb
+    // it stays down by the step it left, the leg long behind a bent leading
+    // knee; carried on the body's floor there, the clip's heel kick held it
+    // up behind on a folded knee, and the climb read as stepping up
+    // backward. Down a descent it does not hang back on the step above. A
+    // foot in the air eases from floor to floor rather than jumping an edge.
     const probe = canPlant ? floorAt : null;
     const bx = this.ballAnim.x + this.offset.x, bz = this.ballAnim.z + this.offset.z;
     this.ahead = (this.target.x - hip.x) * travel.x + (this.target.z - hip.z) * travel.z;
@@ -198,15 +196,12 @@ export class Leg {
       const up = THREE.MathUtils.smoothstep(Math.min(hHeel, hBall), PLANT.enter * this.k, PLANT.clear * this.k);
       if (step !== null && step > base && step > under) under += (step - under) * up;
     }
-    const floor = trailing ? base : under;
+    const floor = trailing ? Math.min(base, under) : under;
     if (this.floor === null || !canPlant || Math.abs(floor - this.floor) > TELEPORT * this.k) this.floor = floor;
     else this.floor += (floor - this.floor) * (1 - Math.exp(-FLOOR_FOLLOW * dt));
     this.rise = this.floor - base;
     this.target.y += this.lift + this.rise;
-    if (trailing) {
-      this.target.y += fold * THREE.MathUtils.smoothstep(-this.ahead, 0, PLANT.foldIn * this.k);
-      this.target.y = Math.max(this.target.y, groundY + this.heelY + under - base);
-    }
+    if (trailing) this.target.y = Math.max(this.target.y, groundY + this.heelY + under - base);
     this.weight += ((canPlant ? 1 : 0) - this.weight) * (1 - Math.exp(-20 * dt));
   }
 

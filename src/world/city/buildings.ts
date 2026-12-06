@@ -202,13 +202,15 @@ function balconies(k: CityKit, b: Building, fr: Frame, storeys: number, o: Piece
 function shopFront(k: CityKit, b: Building, fr: Frame, signs: SignAtlas, o: PieceOpts, r: () => number): void {
   const len = fr.len;
   const bayW = len - 1.0, mid = len / 2;
-  // Ground-level pieces stay in the static bake, so a shop's front stays
-  // drawn while the floors above fade for the top-down camera.
-  const s: PieceOpts = {};
+  // A front facing the camera stays in the static bake, so it stays drawn
+  // while the floors above fade for the top-down camera. One facing away
+  // (north: the camera hangs to the south) stands between the camera and
+  // anyone at the shop's door, so it fades on its own, without the floors.
+  const s: PieceOpts = fr.nz < 0 ? { group: k.group(`${o.group}:front`) } : {};
   onFace(k, fr, INK.interiorShade, mid, 1.55, 0.02, bayW, 3.1, 0.04, s);
   const lit = toonGlow(k);
   onFace(k, fr, lit, mid, 1.75, 0.05, bayW - 0.3, 2.6, 0.02, s);
-  goods(k, fr, b.goods ?? 'food', mid, bayW, r);
+  goods(k, fr, b.goods ?? 'food', mid, bayW, r, s);
   // Pillars at the bay's sides and the shutter box over it.
   for (const t of [0.25, len - 0.25]) onFace(k, fr, INK.frame, t, 1.7, 0.1, 0.5, 3.4, 0.2, s);
   onFace(k, fr, INK.shutter, mid, 3.3, 0.2, bayW + 0.2, 0.36, 0.4, s);
@@ -219,9 +221,10 @@ function shopFront(k: CityKit, b: Building, fr: Frame, signs: SignAtlas, o: Piec
     const ax = fr.ox + fr.ux * mid + fr.nx * (0.25 + Math.cos(tilt) * reach / 2), az = fr.oz + fr.uz * mid + fr.nz * (0.25 + Math.cos(tilt) * reach / 2);
     const alongX = fr.ux !== 0;
     const rot: [number, number, number] = alongX ? [fr.nz * tilt, 0, 0] : [0, 0, -fr.nx * tilt];
-    k.box(b.awning, ax, 3.1 - Math.sin(tilt) * reach / 2, az, alongX ? bayW : reach, 0.06, alongX ? reach : bayW, { rot, collide: false });
-    onFace(k, fr, b.awning, mid, 2.56, 0.25 + Math.cos(tilt) * reach, bayW, 0.3, 0.04, s);
-    onFace(k, fr, INK.plaster, mid, 2.48, 0.27 + Math.cos(tilt) * reach, bayW, 0.04, 0.02, s);
+    // It hangs over the pavement, so it fades with the floors above.
+    k.box(b.awning, ax, 3.1 - Math.sin(tilt) * reach / 2, az, alongX ? bayW : reach, 0.06, alongX ? reach : bayW, { ...o, rot, collide: false });
+    onFace(k, fr, b.awning, mid, 2.56, 0.25 + Math.cos(tilt) * reach, bayW, 0.3, 0.04, o);
+    onFace(k, fr, INK.plaster, mid, 2.48, 0.27 + Math.cos(tilt) * reach, bayW, 0.04, 0.02, o);
   }
   // The name board over the awning, painted on the facade.
   if (b.sign) {
@@ -244,9 +247,9 @@ function shopFront(k: CityKit, b: Building, fr: Frame, signs: SignAtlas, o: Piec
     const style = { paper: '#f6efe0', ink: b.awning ? '#' + new THREE.Color(b.awning).getHexString() : '#2b1d1a', font: 'gothic' as const, rule: true };
     const x = fr.ox + fr.ux * t + fr.nx * 0.75, z = fr.oz + fr.uz * t + fr.nz * 0.75;
     const alongX = fr.ux !== 0;
-    k.box(INK.frame, x, 4.0, z, alongX ? 0.14 : 1.2, h + 0.16, alongX ? 1.2 : 0.14, { collide: false });
+    k.box(INK.frame, x, 4.0, z, alongX ? 0.14 : 1.2, h + 0.16, alongX ? 1.2 : 0.14, { ...s, collide: false });
     for (const side of [-1, 1]) {
-      const face = k.mesh(signs.face(b.blade, 1.0, h, style), signs.lit, x + (alongX ? side * 0.075 : 0), 4.0, z + (alongX ? 0 : side * 0.075), { shadow: false });
+      const face = k.mesh(signs.face(b.blade, 1.0, h, style), signs.lit, x + (alongX ? side * 0.075 : 0), 4.0, z + (alongX ? 0 : side * 0.075), { ...s, shadow: false });
       face.rotation.y = alongX ? (side > 0 ? Math.PI / 2 : -Math.PI / 2) : (side > 0 ? 0 : Math.PI);
     }
     onFace(k, fr, INK.steel, t, 5.05, 0.4, 0.06, 0.06, 0.8, s);
@@ -270,8 +273,8 @@ function toonGlow(k: CityKit): THREE.MeshToonMaterial {
 }
 
 // What a shop shows in its bay, built of small boxes in front of the lit back.
-function goods(k: CityKit, fr: Frame, kind: NonNullable<Building['goods']>, mid: number, w: number, r: () => number): void {
-  const s: PieceOpts = { shadow: false };
+function goods(k: CityKit, fr: Frame, kind: NonNullable<Building['goods']>, mid: number, w: number, r: () => number, front: PieceOpts): void {
+  const s: PieceOpts = { ...front, shadow: false };
   const shelf = (y: number) => onFace(k, fr, INK.woodDark, mid, y, 0.25, w - 0.5, 0.05, 0.4, s);
   switch (kind) {
     case 'books':
@@ -304,7 +307,7 @@ function goods(k: CityKit, fr: Frame, kind: NonNullable<Building['goods']>, mid:
         // A bunch: a few round heads of one colour over the leaves.
         const c = [0xe86a6a, 0xf0d060, 0xf1ece0, 0xb070c0, 0xf09a50][Math.floor(r() * 5)]!;
         const x = fr.ox + fr.ux * t + fr.nx * 0.7, z = fr.oz + fr.uz * t + fr.nz * 0.7;
-        for (let j = 0; j < 4; j++) k.mesh(new THREE.IcosahedronGeometry(0.11, 0), c, x + Math.cos(j * 1.7) * 0.12, 0.84 + (j % 2) * 0.08, z + Math.sin(j * 1.7) * 0.12, { shadow: false });
+        for (let j = 0; j < 4; j++) k.mesh(new THREE.IcosahedronGeometry(0.11, 0), c, x + Math.cos(j * 1.7) * 0.12, 0.84 + (j % 2) * 0.08, z + Math.sin(j * 1.7) * 0.12, s);
       }
       break;
     case 'cloth':
@@ -561,12 +564,15 @@ function sento(k: CityKit, b: Building, group: string, tileMat: THREE.Material, 
 
 // ------------------------------------------------------------ backdrop
 // Plain tall blocks beyond the edges: a mass, rows of windows on the two
-// faces the ward sees, a roof line. The ones south of the canal stand where
-// the top-down camera hangs, so they fade like any building.
+// faces the ward sees, a roof line. Any but the ones north of the tracks can
+// stand between the top-down camera (it hangs to the south) and someone at
+// the ward's edge, so they fade like any building. Each is solid: the east
+// one reaches into the ward behind the Kuroda yard.
 function backdrop(k: CityKit, d: (typeof BACKDROP)[number], i: number, r: () => number): void {
   const south = d.z0 > 40;
-  const o: PieceOpts = south ? { group: k.group(`backdrop-${i}`) } : {};
-  k.span(d.color, d.x0, d.x1, 0, d.h, d.z0, d.z1, { ...o, collide: false, shadow: south });
+  const north = d.z1 < -50;
+  const o: PieceOpts = north ? {} : { group: k.group(`backdrop-${i}`) };
+  k.span(d.color, d.x0, d.x1, 0, d.h, d.z0, d.z1, { ...o, shadow: south });
   const shade = new THREE.Color(d.color).multiplyScalar(0.8).getHex();
   k.span(shade, d.x0 - 0.15, d.x1 + 0.15, d.h - 0.4, d.h, d.z0 - 0.15, d.z1 + 0.15, { ...o, collide: false, shadow: false });
   for (const f of ['s', 'n', 'e', 'w'] as Face[]) {

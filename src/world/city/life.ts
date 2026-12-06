@@ -52,7 +52,7 @@ export function* buildLife(origin: THREE.Vector3, assets: Assets, parent: THREE.
   const local = makeTrain(4, 0x3f8a5a);
   const express = makeTrain(6, 0x2f4a7a);
   const stopping = new THREE.Mesh(local, mat), through = new THREE.Mesh(express, mat);
-  for (const m of [stopping, through]) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = true; group.add(m); }
+  for (const m of [stopping, through]) { m.name = 'train'; m.castShadow = true; m.receiveShadow = true; m.frustumCulled = true; group.add(m); }
   const trackY = RAIL.deckY + 0.36;
   disposers.push(() => { local.dispose(); express.dispose(); mat.dispose(); });
 

@@ -76,24 +76,31 @@ export function* buildPlaces(k: CityKit, signs: SignAtlas): Generator<void, Plac
     k.span(CONCRETE_DARK, x0, x1, V.deckY - 0.8, V.deckY, V.z1, V.z1 + 0.2, { collide: false });
     k.span(CONCRETE, x0, x1, V.deckY, V.deckY + 1.1, V.z1 - 0.3, V.z1, {});
   }
-  k.span(CONCRETE, -vx, vx, V.deckY, V.deckY + 1.1, V.z0, V.z0 + 0.3, {});
-  k.span(CONCRETE_DARK, -vx, vx, V.deckY + 1.1, V.deckY + 1.16, V.z0 - 0.04, V.z0 + 0.34, { collide: false });
-  yield;
-  // Under the station the deck stands on columns.
-  k.span(CONCRETE, STATION.x0, STATION.x1, V.deckY - 0.9, V.deckY, V.z0, V.z1, { surface: 'stone' });
-  for (let x = STATION.x0 + 2; x <= STATION.x1 - 2; x += 8) for (const z of [V.z0 + 1.2, V.z1 - 1.2]) k.box(CONCRETE, x, (V.deckY - 0.9) / 2, z, 1.0, V.deckY - 0.9, 1.0);
-  k.span(0x6e6a66, -vx, vx, V.deckY, V.deckY + 0.18, V.z0 + 0.3, V.z1 - 0.3, { collide: false, shadow: false });
-  for (const tz of V.tracks) {
-    for (let x = -72; x <= 72; x += 1.1) k.box(0x6b5444, x, V.deckY + 0.22, tz, 0.24, 0.08, 2.4, { collide: false, shadow: false });
-    for (const dz of [-0.72, 0.72]) k.span(0x8e949a, -vx, vx, V.deckY + 0.26, V.deckY + 0.36, tz + dz - 0.04, tz + dz + 0.04, { collide: false, shadow: false });
+  // Under the station the tracks stand on columns over a walk, so their
+  // stretch there fades for the top-down camera: the runs along the
+  // viaduct break at the station's ends, and the stretch between is a group.
+  const overStation: PieceOpts = { group: k.group('station-tracks') };
+  const runs = [[-vx, STATION.x0, {}], [STATION.x0, STATION.x1, overStation], [STATION.x1, vx, {}]] as const;
+  const along = (x: number): PieceOpts => (x > STATION.x0 && x < STATION.x1 ? overStation : {});
+  for (const [x0, x1, o] of runs) {
+    k.span(CONCRETE, x0, x1, V.deckY, V.deckY + 1.1, V.z0, V.z0 + 0.3, o);
+    k.span(CONCRETE_DARK, x0, x1, V.deckY + 1.1, V.deckY + 1.16, V.z0 - 0.04, V.z0 + 0.34, { ...o, collide: false });
   }
+  yield;
+  k.span(CONCRETE, STATION.x0, STATION.x1, V.deckY - 0.9, V.deckY, V.z0, V.z1, { ...overStation, surface: 'stone' });
+  for (let x = STATION.x0 + 2; x <= STATION.x1 - 2; x += 8) for (const z of [V.z0 + 1.2, V.z1 - 1.2]) k.box(CONCRETE, x, (V.deckY - 0.9) / 2, z, 1.0, V.deckY - 0.9, 1.0, overStation);
+  for (const [x0, x1, o] of runs) {
+    k.span(0x6e6a66, x0, x1, V.deckY, V.deckY + 0.18, V.z0 + 0.3, V.z1 - 0.3, { ...o, collide: false, shadow: false });
+    for (const tz of V.tracks) for (const dz of [-0.72, 0.72]) k.span(0x8e949a, x0, x1, V.deckY + 0.26, V.deckY + 0.36, tz + dz - 0.04, tz + dz + 0.04, { ...o, collide: false, shadow: false });
+  }
+  for (const tz of V.tracks) for (let x = -72; x <= 72; x += 1.1) k.box(0x6b5444, x, V.deckY + 0.22, tz, 0.24, 0.08, 2.4, { ...along(x), collide: false, shadow: false });
   yield;
   // Catenary masts on the north parapet with their arms over the tracks, and the wire.
   for (let x = -66; x <= 66; x += 22) {
-    k.box(INK.steel, x, V.deckY + 3.5, V.z0 + 0.4, 0.3, 7.0, 0.3, { collide: false });
-    k.box(INK.steel, x, V.deckY + 6.4, (V.z0 + V.z1) / 2, 0.14, 0.14, V.z1 - V.z0, { collide: false });
+    k.box(INK.steel, x, V.deckY + 3.5, V.z0 + 0.4, 0.3, 7.0, 0.3, { ...along(x), collide: false });
+    k.box(INK.steel, x, V.deckY + 6.4, (V.z0 + V.z1) / 2, 0.14, 0.14, V.z1 - V.z0, { ...along(x), collide: false });
   }
-  for (const tz of V.tracks) k.span(INK.black, -vx, vx, V.deckY + 5.6, V.deckY + 5.63, tz - 0.015, tz + 0.015, { collide: false, shadow: false });
+  for (const [x0, x1, o] of runs) for (const tz of V.tracks) k.span(INK.black, x0, x1, V.deckY + 5.6, V.deckY + 5.63, tz - 0.015, tz + 0.015, { ...o, collide: false, shadow: false });
 
   yield;
   // The bars and stores in the viaduct's bays, facing the walk under the
@@ -155,11 +162,11 @@ export function* buildPlaces(k: CityKit, signs: SignAtlas): Generator<void, Plac
   k.span(CONCRETE, S.x0, S.x1, S.y - 0.6, S.y, V.z1, S.z1, { surface: 'stone', group: k.group('station-deck', false), uv: 2 });
   const forecourt = k.shared('forecourt', () => toon(0xffffff, { map: flagstones(0xd2ccbf, 0xc8c1b2, 0xa9a194, 3) }));
   k.span(forecourt, S.x0 + 0.2, S.x1 - 0.2, S.y, S.y + 0.02, S.platformZ, S.z1 - 0.2, { collide: false, shadow: false, group: 'station-deck', uv: 3 });
-  k.span(deckMat, S.x0, S.x1, S.y, S.y + 0.02, V.z1, S.platformZ, { collide: false, shadow: false, uv: 2 });
+  k.span(deckMat, S.x0, S.x1, S.y, S.y + 0.02, V.z1, S.platformZ, { collide: false, shadow: false, group: 'station-deck', uv: 2 });
   yield;
   // The tactile line and the white edge along the platform.
-  k.span(0xe6c13c, S.x0 + 0.4, S.x1 - 0.4, S.y + 0.02, S.y + 0.04, V.z1 + 0.7, V.z1 + 1.0, { collide: false, shadow: false });
-  k.span(0xf1ece0, S.x0, S.x1, S.y - 0.1, S.y + 0.03, V.z1, V.z1 + 0.25, { collide: false, shadow: false });
+  k.span(0xe6c13c, S.x0 + 0.4, S.x1 - 0.4, S.y + 0.02, S.y + 0.04, V.z1 + 0.7, V.z1 + 1.0, { collide: false, shadow: false, group: 'station-deck' });
+  k.span(0xf1ece0, S.x0, S.x1, S.y - 0.1, S.y + 0.03, V.z1, V.z1 + 0.25, { collide: false, shadow: false, group: 'station-deck' });
   yield;
   // Nobody goes down onto the tracks: a rail along the platform edge.
   k.block(S.x0, S.x1, S.y, S.y + 6, V.z1 - 0.2, V.z1);
@@ -182,26 +189,28 @@ export function* buildPlaces(k: CityKit, signs: SignAtlas): Generator<void, Plac
   const nameBoard = k.mesh(signs.face('東雲駅', 5.6, 1.1, { paper: '#f4f1e8', ink: '#1f2b44', font: 'gothic', sub: 'SHINONOME STATION' }), signs.lit, 0, S.y + 3.65, S.z1 - 0.44, { shadow: false, group: 'station-deck' });
   nameBoard.rotation.y = 0;
   yield;
+  // What stands on the deck fades with it when the player is under it.
+  const onDeck: PieceOpts = { group: 'station-deck' };
   // The ticket gates between the forecourt and the platform: a row of
   yield;
   // waist-high cabinets with a passage between each pair.
   for (let x = -9; x <= 9; x += 1.5) {
-    k.box(0xe6e3da, x, S.y + 0.5, S.platformZ + 0.6, 0.32, 1.0, 1.4);
-    k.box(0x2f6a8a, x, S.y + 1.0, S.platformZ + 0.6, 0.34, 0.06, 1.42, { collide: false, shadow: false });
+    k.box(0xe6e3da, x, S.y + 0.5, S.platformZ + 0.6, 0.32, 1.0, 1.4, onDeck);
+    k.box(0x2f6a8a, x, S.y + 1.0, S.platformZ + 0.6, 0.34, 0.06, 1.42, { ...onDeck, collide: false, shadow: false });
   }
-  for (const x of [-15.5, 14.5]) k.box(0xd9d3c6, x, S.y + 0.6, S.platformZ + 0.6, 3.6, 1.2, 0.4);
+  for (const x of [-15.5, 14.5]) k.box(0xd9d3c6, x, S.y + 0.6, S.platformZ + 0.6, 3.6, 1.2, 0.4, onDeck);
   yield;
   // Long planters on the forecourt, low enough to vault, high enough for cover.
   for (const [x, z] of [[-14, -31.4], [11, -31.4]] as const) {
-    k.box(0xb0a998, x, S.y + 0.4, z, 5.2, 0.8, 1.2);
-    k.box(0x4f7a46, x, S.y + 0.95, z, 5.0, 0.4, 1.0, { collide: false });
+    k.box(0xb0a998, x, S.y + 0.4, z, 5.2, 0.8, 1.2, onDeck);
+    k.box(0x4f7a46, x, S.y + 0.95, z, 5.0, 0.4, 1.0, { ...onDeck, collide: false });
   }
   k.prop('crate', -4.6, S.y + 0.05, -32.6);
   k.prop('crate', -4.6, S.y + 0.05, -31.4);
   k.prop('signStand', 5.6, S.y + 0.04, -30.4, 0.4);
   yield;
   // Columns under the deck either side of the hall.
-  for (const x of [-20, -16, 16, 20]) for (const z of [-38, -33, -29.2]) k.box(CONCRETE, x, (S.y - 0.6) / 2, z, 0.9, S.y - 0.6, 0.9);
+  for (const x of [-20, -16, 16, 20]) for (const z of [-38, -33, -29.2]) k.box(CONCRETE, x, (S.y - 0.6) / 2, z, 0.9, S.y - 0.6, 0.9, onDeck);
   yield;
   // The canopy over the platform, on a row of posts.
   const canopy = k.group('station-canopy', false);
@@ -214,12 +223,12 @@ export function* buildPlaces(k: CityKit, signs: SignAtlas): Generator<void, Plac
   k.span(0x4f6c8a, S.x0 - 0.3, S.x1 + 0.3, S.y + 3.2, S.y + 3.6, S.platformZ + 0.8, S.platformZ + 1.0, { group: canopy, collide: false });
   yield;
   // Platform furniture: benches, a machine, the station's name board with its neighbours.
-  for (const x of [-14, -4, 8]) { k.box(INK.woodLight, x, S.y + 0.45, -37.2, 1.8, 0.08, 0.45); k.box(INK.steel, x, S.y + 0.22, -37.2, 1.6, 0.44, 0.3, { collide: false }); }
-  const sta = k.mesh(signs.face('しののめ', 3.2, 1.2, { paper: '#f6f6f2', ink: '#1f2b44', font: 'gothic', sub: '東雲  ←みなと   かわら→' }), signs.lit, 2, S.y + 2.0, -37.4, { shadow: false });
+  for (const x of [-14, -4, 8]) { k.box(INK.woodLight, x, S.y + 0.45, -37.2, 1.8, 0.08, 0.45, onDeck); k.box(INK.steel, x, S.y + 0.22, -37.2, 1.6, 0.44, 0.3, { ...onDeck, collide: false }); }
+  const sta = k.mesh(signs.face('しののめ', 3.2, 1.2, { paper: '#f6f6f2', ink: '#1f2b44', font: 'gothic', sub: '東雲  ←みなと   かわら→' }), signs.lit, 2, S.y + 2.0, -37.4, { ...onDeck, shadow: false });
   sta.rotation.y = 0;
-  k.span(INK.steel, 0.3, 0.4, S.y, S.y + 2.6, -37.5, -37.4, { collide: false });
-  k.span(INK.steel, 3.6, 3.7, S.y, S.y + 2.6, -37.5, -37.4, { collide: false });
-  k.span(0x2f6a8a, 0.3, 3.7, S.y + 1.36, S.y + 1.42, -37.46, -37.38, { collide: false, shadow: false });
+  k.span(INK.steel, 0.3, 0.4, S.y, S.y + 2.6, -37.5, -37.4, { ...onDeck, collide: false });
+  k.span(INK.steel, 3.6, 3.7, S.y, S.y + 2.6, -37.5, -37.4, { ...onDeck, collide: false });
+  k.span(0x2f6a8a, 0.3, 3.7, S.y + 1.36, S.y + 1.42, -37.46, -37.38, { ...onDeck, collide: false, shadow: false });
   yield;
   // Railings round the deck, open at the grand stair and the pedestrian deck.
   const deckRail = (x0: number, x1: number, z0: number, z1: number): void => {
@@ -476,7 +485,7 @@ function* shrine(k: CityKit, signs: SignAtlas, tile: THREE.Material, r: () => nu
   wall(S.toriiX + 2.2, S.x1, S.z1 - 0.3, S.z1);
   yield;
   // The torii on the lane.
-  torii(k, S.toriiX, S.z1 + 0.6, 4.2, 4.6, 0.26);
+  torii(k, S.toriiX, S.z1 + 0.6, 4.2, 4.6, 0.26, false, k.group('shrine-torii', true));
   yield;
   // Stepping stones up to the hall.
   for (let z = S.z1 - 1; z > -4.6; z -= 1.15) k.cyl(0xb9b2a5, S.toriiX + (r() - 0.5) * 0.3, 0.08, z, 0.48, 0.52, 0.1, 7, { collide: false, shadow: false });
@@ -508,7 +517,7 @@ function* shrine(k: CityKit, signs: SignAtlas, tile: THREE.Material, r: () => nu
   for (const side of [-1, 1]) fox(k, S.toriiX + side * 2.2, -1.2, side);
   yield;
   // A row of small torii down the east side to a hokora.
-  for (let i = 0; i < 9; i++) torii(k, S.x1 - 1.6, 2.6 - i * 1.15, 1.4, 2.3, 0.09, true);
+  for (let i = 0; i < 9; i++) torii(k, S.x1 - 1.6, 2.6 - i * 1.15, 1.4, 2.3, 0.09, true, k.group('shrine-senbon', true));
   const hk = { group: k.group('shrine-hall') };
   k.span(0xa3a7a8, S.x1 - 2.4, S.x1 - 0.8, 0, 0.5, S.z0 + 0.5, S.z0 + 1.6);
   k.span(INK.woodLight, S.x1 - 2.1, S.x1 - 1.1, 0.5, 1.3, S.z0 + 0.6, S.z0 + 1.4, { ...hk, collide: false });
@@ -521,11 +530,12 @@ function* shrine(k: CityKit, signs: SignAtlas, tile: THREE.Material, r: () => nu
     k.solid(x, 2.2, z, 0.75, 2.2, 0.75);
     k.cyl(0xd8bf86, x, 1.8, z, 0.82, 0.82, 0.2, 12, { collide: false });
     for (let i = 0; i < 4; i++) k.box(0xf6eedc, x + Math.cos(i * 1.6) * 0.84, 1.55, z + Math.sin(i * 1.6) * 0.84, 0.14, 0.4, 0.02, { collide: false, shadow: false, rot: [0, -i * 1.6 + Math.PI / 2, 0] });
+    // Named before its pieces, so the group is made a ghost.
+    const crown = { group: k.group('shrine-tree', true) };
     for (let i = 0; i < 7; i++) {
       const a = i * 0.9 + r() * 0.4, rad = 1.6 + r() * 1.4;
-      k.mesh(new THREE.IcosahedronGeometry(2.0 + r() * 0.8, 1), i % 2 ? 0x3e6b45 : 0x4c7d4c, x + Math.cos(a) * rad, 5.4 + (i % 3) * 1.0, z + Math.sin(a) * rad, { group: 'shrine-tree' });
+      k.mesh(new THREE.IcosahedronGeometry(2.0 + r() * 0.8, 1), i % 2 ? 0x3e6b45 : 0x4c7d4c, x + Math.cos(a) * rad, 5.4 + (i % 3) * 1.0, z + Math.sin(a) * rad, crown);
     }
-    k.group('shrine-tree', true);
   }
   yield;
   // The water basin under its roof by the path.
@@ -552,16 +562,19 @@ function* shrine(k: CityKit, signs: SignAtlas, tile: THREE.Material, r: () => nu
   k.light(0xffb36b, 5, 7, S.toriiX, 1.8, -3);
 }
 
-function torii(k: CityKit, x: number, z: number, w: number, h: number, t: number, small = false): void {
+// A torii walked through gets `group`: its beams fade as the top-down camera
+// looks down at whoever passes under them.
+function torii(k: CityKit, x: number, z: number, w: number, h: number, t: number, small = false, group?: string): void {
+  const o: PieceOpts = group ? { group } : {};
   for (const dx of [-w / 2, w / 2]) {
-    k.cyl(VERMILION, x + dx, h / 2, z, t, t * 1.08, h, 10, { collide: !small });
+    k.cyl(VERMILION, x + dx, h / 2, z, t, t * 1.08, h, 10, { ...o, collide: !small });
     if (!small) k.solid(x + dx, h / 2, z, t, h / 2, t);
     k.cyl(INK.black, x + dx, 0.18, z, t * 1.15, t * 1.2, 0.36, 10, { collide: false });
   }
-  k.box(VERMILION, x, h * 0.78, z, w + t * 2.6, t * 0.9, t * 1.1, { collide: false });
-  k.box(VERMILION, x, h + t * 0.4, z, w + t * 6, t * 1.1, t * 1.6, { collide: false });
-  k.box(INK.black, x, h + t * 1.05, z, w + t * 7, t * 0.4, t * 1.9, { collide: false });
-  for (const side of [-1, 1]) k.box(INK.black, x + side * (w / 2 + t * 3.4), h + t * 1.25, z, t * 1.6, t * 0.35, t * 1.9, { collide: false, rot: [0, 0, side * 0.25] });
+  k.box(VERMILION, x, h * 0.78, z, w + t * 2.6, t * 0.9, t * 1.1, { ...o, collide: false });
+  k.box(VERMILION, x, h + t * 0.4, z, w + t * 6, t * 1.1, t * 1.6, { ...o, collide: false });
+  k.box(INK.black, x, h + t * 1.05, z, w + t * 7, t * 0.4, t * 1.9, { ...o, collide: false });
+  for (const side of [-1, 1]) k.box(INK.black, x + side * (w / 2 + t * 3.4), h + t * 1.25, z, t * 1.6, t * 0.35, t * 1.9, { ...o, collide: false, rot: [0, 0, side * 0.25] });
 }
 
 // A fox on a plinth: a sitting body, a pointed head and ears, a tail up
@@ -627,15 +640,19 @@ function* kuroda(k: CityKit, signs: SignAtlas, tile: THREE.Material, lantern: TH
   const yakisugi = k.shared('yakisugi', () => toon(0xffffff, { map: planks(0x3d3337, 0x2e2629, 0x141012, 10) }));
   k.span(k.shared('yard', () => toon(0x9d978c)), K.x0, K.x1, 0, 0.04, K.z0, K.z1, { shadow: false, collide: false });
   for (const [x, z, s] of [[40.5, 4, 1.1], [37.5, 11.5, 0.7], [47, -1.5, 0.8]] as const) k.cyl(0x8d877c, x, 0.045, z, s, s * 0.9, 0.012, 9, { collide: false, shadow: false });
-  const fence = (x0: number, x1: number, z0: number, z1: number): void => {
+  // The fence is taller than anyone, so it hides whoever walks along its
+  // far side from the top-down camera: it fades, faintly drawn, the street
+  // side apart from the rest.
+  const street = k.group('kuroda-fence-street', true), yard = k.group('kuroda-fence', true);
+  const fence = (x0: number, x1: number, z0: number, z1: number, group = yard): void => {
     if (Math.max(x1 - x0, z1 - z0) < 0.2) return;
-    k.span(yakisugi, x0, x1, 0, K.fenceH, z0, z1, { uv: 1.4, surface: 'wood' });
-    k.span(INK.tileEdge, x0 - 0.12, x1 + 0.12, K.fenceH, K.fenceH + 0.16, z0 - 0.12, z1 + 0.12, { collide: false });
+    k.span(yakisugi, x0, x1, 0, K.fenceH, z0, z1, { uv: 1.4, surface: 'wood', group });
+    k.span(INK.tileEdge, x0 - 0.12, x1 + 0.12, K.fenceH, K.fenceH + 0.16, z0 - 0.12, z1 + 0.12, { collide: false, group });
   };
   const t = 0.3;
   fence(K.x0, K.x0 + t, K.z0, K.gate.z0 - 0.3);
   fence(K.x0, K.x0 + t, K.gate.z1 + 0.3, K.z1);
-  fence(K.x0, K.x1, K.z0, K.z0 + t);
+  fence(K.x0, K.x1, K.z0, K.z0 + t, street);
   fence(K.x1 - t, K.x1, K.z0, K.z1);
   fence(K.x0, K.back.x0, K.z1 - t, K.z1);
   fence(K.back.x1, K.x1, K.z1 - t, K.z1);

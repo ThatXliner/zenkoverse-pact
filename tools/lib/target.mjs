@@ -6,7 +6,7 @@
 // realtime rooms asks for `{ realtime: true }`: it then serves dist/ through
 // server/index.mjs (passing --latency on), and gets `restart` to bounce it.
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 export function parseArgs(argv) {
@@ -20,6 +20,17 @@ export function parseArgs(argv) {
     else { args[a.slice(2)] = next; i++; }
   }
   return { args, positional };
+}
+
+// The most recently changed file under `dir`.
+function newest(dir) {
+  let best = { at: 0, file: dir };
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = `${dir}/${e.name}`;
+    const n = e.isDirectory() ? newest(p) : { at: statSync(p).mtimeMs, file: p };
+    if (n.at > best.at) best = n;
+  }
+  return best;
 }
 
 async function listening(port) {
@@ -37,6 +48,11 @@ export async function resolveTarget(argv = process.argv.slice(2), { realtime = f
   let restart = null;
   if (!url) {
     if (!existsSync('dist/index.html')) throw new Error('dist/ missing: run npm run build first');
+    // A build older than the source tests code that is no longer there: after a
+    // pull or a merge the checks would pass or fail on the old game. --stale-ok
+    // allows it on purpose.
+    const built = statSync('dist/index.html').mtimeMs, changed = newest('src');
+    if (changed.at > built && args['stale-ok'] !== 'true') throw new Error(`dist/ is older than ${changed.file}: run npm run build first (or pass --stale-ok)`);
     const port = args.port ?? (realtime ? '4181' : '4173');
     // Another server on the port would answer in place of ours and the check
     // would test a build it was never pointed at.

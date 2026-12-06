@@ -330,7 +330,14 @@ export class Enemy {
   comboHit(damage: number, frames: number): void {
     this.combo.hits++;
     this.combo.damage += damage;
-    if (frames > 0) { this.hitstun = frames; this.combo.stun += frames; }
+    if (frames > 0) { this.hitstun = frames; this.combo.stun += frames; this.defence?.struck(); }
+  }
+
+  // A combo parry turned the next blow back (src/combat/defence.ts): out of hitstun at once.
+  unstun(): void {
+    this.hitstun = 0;
+    this.combo.hits = this.combo.stun = this.combo.damage = 0;
+    if (this.alive && this.state === 'hitstun') this.setState('chase');
   }
 
   // The combo hit its cap: the body is out of hitstun, shoved clear at
@@ -353,7 +360,7 @@ export class Enemy {
     if (this.state !== 'reeling') this.reel = 0;
     else if (--this.reel <= 0 && this.alive) { this.setState('chase'); this.attackCd = Math.max(this.attackCd, 0.5); }
     if (this.hitstun > 0) { this.hitstun--; return; }
-    if (this.state === 'hitstun' && this.alive) this.setState('chase');
+    if (this.state === 'hitstun' && this.alive) { this.setState('chase'); this.defence?.stunOver(); }
     if (this.combo.hits) this.combo.hits = this.combo.stun = this.combo.damage = 0;
   }
 

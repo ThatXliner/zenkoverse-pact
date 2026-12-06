@@ -38,12 +38,17 @@ import { PlayerController } from '../player/controller';
 // R and X throw their blow, LMB and RMB cast, Z raises the guard, and a fresh
 // direction out of the aura strike or a cast dashes that way. The move a
 // cancel starts winds up in half its time. A press made in the move's own
-// windup waits for its first active frame. Cancels are free; what one costs
-// (FIGHT.cancelCost, in aura meter) is a loan a hit pays back.
+// windup waits for its first active frame. A cancel costs aura meter
+// (FIGHT.cancelCost on a hit, FIGHT.cancelOnWhiffCost on a whiff), a loan a
+// hit soon after pays back. Too little meter and the cancel doesn't happen:
+// the meter's bars flicker, and the press waits for the move to end. A
+// parry cancels too, for the whiff's cost (FIGHT.parryCancel).
 
 export const meleeUi = {
   // When an aura strike was refused for want of aura (Date.now()).
   denied: signal(0),
+  // A cancel refused for want of aura meter: when (Date.now()), and what it needed.
+  short: signal({ at: 0, cost: 0 }),
 };
 
 // Each blow's sound as it is thrown, and as it lands on a body (src/audio/cues.ts).
@@ -56,7 +61,8 @@ const SOUND: Record<MoveName, { swing: CueName; hit: CueName }> = {
   strike: { swing: 'melee.gather', hit: 'melee.strike' },
 };
 
-interface Blow { def: MoveDef; tm: Timing; frame: number; dir: THREE.Vector3; hit: Set<Enemy>; landed: boolean; drew: boolean; sparkT: number; blocked: boolean }
+// `cancelled`: a cancel started it, or it came out of a cancel's dash (FIGHT.cancelChainFrames).
+interface Blow { def: MoveDef; tm: Timing; frame: number; dir: THREE.Vector3; hit: Set<Enemy>; landed: boolean; drew: boolean; sparkT: number; blocked: boolean; cancelled: boolean }
 // One line per body a blow hit, or one with no target when it hit nothing.
 // `frame` is the blow's frame it connected on, `scale` the combo's share,
 // `stun` the hitstun it dealt, `adv` the frames the attacker is ahead after it.
@@ -67,13 +73,15 @@ export interface BlowLog { blow: MoveName; target: string | null; amount: number
 // in the freeze of a blow of this player's landing (`waits`) keeps until
 // that blow is over, however long it runs.
 // One made in the windup of this player's own move (`windup`, the blow or
-// the cast) keeps until that move's first active frame.
-interface Press { kind: 'light' | 'heavy'; held: 'toward' | 'away' | null; left: number; waits: Blow | null; windup: object | null }
+// the cast) keeps until that move's first active frame. One whose cancel
+// the meter refused (`after`) keeps until that move, or that parry, ends.
+interface Press { kind: 'light' | 'heavy'; held: 'toward' | 'away' | null; left: number; waits: Blow | null; windup: object | null; after: object | null }
 
 // A cancel, for the checks: the move it ended and on which frame, what it
 // went into, whether the move had connected, what it cost, and the windup
-// share of the move it started.
+// share of the move it started. A refusal is one the meter could not pay.
 export interface CancelLog { tick: number; from: string; frame: number; into: CancelInto; connected: boolean; cost: number; windup: number }
+export interface RefusalLog { tick: number; from: string; into: CancelInto; cost: number; meter: number }
 export type CancelInto = 'light' | 'heavy' | 'cast' | 'guard' | 'dash';
 // What a cancel came to: none (no move of the player's), a windup dropped
 // for a cast, a cancel, the meter short of its cost, or wait for the first
@@ -107,7 +115,10 @@ export class Fight {
   thrown = 0;
   // Every cancel, and a cancel's cost still waiting to be paid back by a hit.
   readonly cancels: CancelLog[] = [];
+  readonly refusals: RefusalLog[] = [];
   loan: { amount: number; left: number } | null = null;
+  // Frames after a cancel in which a blow begun still counts as cancel-started.
+  private cancelChain = 0;
   // Fight frames since a direction key was last pressed.
   private stepAge = 99;
   // The cancel's dash in flight: frames left, for its afterimages.
@@ -138,6 +149,7 @@ export class Fight {
     this.chainLeft = 0;
     this.queued = null;
     this.loan = null;
+    this.cancelChain = 0;
     this.dashLeft = 0;
     this.stun = this.reel = 0;
     this.combo.hits = this.combo.stun = 0;
@@ -212,7 +224,16 @@ export class Fight {
     this.combo.stun += frames;
     this.queued = null;
     this.cancel();
+    this.guard.hit();
     g.player.moveLock = Math.max(g.player.moveLock, frames / FIGHT.hz);
+  }
+
+  // A combo parry turned the next blow back (src/combat/guard.ts): the
+  // hitstun is over, and the feet are the player's again.
+  unstun(): void {
+    this.stun = 0;
+    this.combo.hits = this.combo.stun = 0;
+    this.game.player.moveLock = 0;
   }
 
   // An enemy parried the player's blow (src/combat/defence.ts), or another
@@ -232,17 +253,18 @@ export class Fight {
   // The player's move as `e` sees it coming (src/combat/defence.ts): a blow
   // whose cone, a little long, reaches the body, or a cast winding up with the
   // body in front within its reach. Null when nothing is coming at it.
-  threatTo(e: Enemy): { id: object; since: number; impact: number; heavy: boolean } | null {
+  // `cancelled` marks a blow a cancel started, which a combo parry can turn back.
+  threatTo(e: Enemy): { id: object; since: number; impact: number; heavy: boolean; cancelled: boolean } | null {
     const b = this.blow;
     if (b) {
       if (b.frame >= b.tm.startup + b.tm.active || !this.inCone(e, b.def, b.dir, 0.8)) return null;
-      return { id: b, since: this.tick - b.frame, impact: this.tick + Math.max(0, b.tm.startup - b.frame), heavy: b.def.kind === 'heavy' };
+      return { id: b, since: this.tick - b.frame, impact: this.tick + Math.max(0, b.tm.startup - b.frame), heavy: b.def.kind === 'heavy', cancelled: b.cancelled };
     }
     const c = this.game.techniques.current, me = this.game.player.position;
     if (!c || c.fired || c.held) return null;
     const to = e.position.clone().sub(me).setY(0), d = to.length();
     if (d > 9 || (d > 0.5 && to.normalize().dot(this.aimDir()) < 0.5)) return null;
-    return { id: c, since: this.tick - Math.round(c.t * FIGHT.hz), impact: this.tick + Math.max(0, Math.round((c.impactAt - c.t) * FIGHT.hz)), heavy: true };
+    return { id: c, since: this.tick - Math.round(c.t * FIGHT.hz), impact: this.tick + Math.max(0, Math.round((c.impactAt - c.t) * FIGHT.hz)), heavy: true, cancelled: false };
   }
 
   // Whether the hands are free for a blow, but for the player's own move,
@@ -263,6 +285,8 @@ export class Fight {
 
   // The move a press made now would wait for: the player's own one still winding up.
   private windupNow(): object | null { return this.own()?.windup ?? null; }
+  // The player's own move, a blow or a cast, as a press whose cancel was refused waits for it to end.
+  get moveNow(): object | null { return this.own() ? this.blow ?? this.game.techniques.current : null; }
 
   // Ends the player's own move for `into` (issue #131). Past its first
   // active frame it is a cancel: it pays its cost from the aura meter (a
@@ -278,13 +302,44 @@ export class Fight {
       return 'drop';
     }
     const cost = o.connected ? FIGHT.cancelCost : FIGHT.cancelOnWhiffCost;
-    if (!g.aura.spend(cost, 'cancel')) { this.deny(); return 'short'; }
-    if (cost > 0) this.loan = { amount: cost, left: FIGHT.cancelLoanFrames };
+    if (!g.aura.spend(cost, 'cancel')) { this.refuse(o.from, into, cost); return 'short'; }
+    if (cost > 0 && FIGHT.cancelRefundOnHit) this.loan = { amount: cost, left: FIGHT.cancelLoanFrames };
     if (this.blow) this.cancel(); else g.techniques.interrupt();
-    this.cancels.push({ tick: this.tick, from: o.from, frame: o.frame, into, connected: o.connected, cost, windup: into === 'guard' || into === 'dash' ? 1 : FIGHT.cancelWindup });
-    if (this.cancels.length > 64) this.cancels.shift();
+    this.logCancel({ tick: this.tick, from: o.from, frame: o.frame, into, connected: o.connected, cost, windup: into === 'guard' || into === 'dash' ? 1 : FIGHT.cancelWindup });
+    this.cancelChain = FIGHT.cancelChainFrames;
     this.showCancel(into);
     return 'cancel';
+  }
+
+  // A parry, in its window or its lag, cancels for the whiff's cost
+  // (FIGHT.parryCancel): `into` the guard again (a fresh tap), a blow, a
+  // cast or the dodge. The parry ends here; the caller starts what it went
+  // into. With too little meter the bars flicker and it plays out as before.
+  // A parry has no hit to pay a loan back with, so none is lent.
+  parryCancel(into: CancelInto): boolean {
+    const g = this.game, s = this.guard.state;
+    if (!FIGHT.parryCancel || s.kind !== 'parry' || this.stunned) return false;
+    const cost = FIGHT.cancelOnWhiffCost;
+    if (!g.aura.spend(cost, 'cancel')) { this.refuse('parry', into, cost); return false; }
+    this.guard.state = { kind: 'down' };
+    this.logCancel({ tick: this.tick, from: 'parry', frame: s.frame, into, connected: false, cost, windup: 1 });
+    this.showCancel(into);
+    return true;
+  }
+
+  private logCancel(c: CancelLog): void {
+    this.cancels.push(c);
+    if (this.cancels.length > 64) this.cancels.shift();
+  }
+
+  // Too little meter for a cancel: nothing snaps off. The meter's bars dim
+  // and flicker once, with a soft dull note, and the press waits.
+  private refuse(from: string, into: CancelInto, cost: number): void {
+    const g = this.game;
+    this.refusals.push({ tick: this.tick, from, into, cost, meter: g.aura.meter });
+    if (this.refusals.length > 64) this.refusals.shift();
+    meleeUi.short.value = { at: Date.now(), cost };
+    g.audio.play('aura.denied', { gain: 0.35, pitch: 1.3 });
   }
 
   // A hit of the player's landed (src/combat/combat.ts): it pays back a cancel's loan.
@@ -316,8 +371,10 @@ export class Fight {
   private dashCancel(): void {
     const g = this.game, o = this.own(), wish = g.player.wish;
     if (!o || !o.active || o.light || this.queued || wish.lengthSq() < 0.01) return;
-    if (this.cancelInto('dash') !== 'cancel') return;
-    this.stepAge = 99;
+    const r = this.cancelInto('dash');
+    // Refused or not, this press is spent: the feet walk on through the move.
+    if (r === 'cancel' || r === 'short') this.stepAge = 99;
+    if (r !== 'cancel') return;
     const dir = wish.clone().setY(0).normalize();
     g.player.cancelDash(dir, FIGHT.cancelDash * PlayerController.WALK, FIGHT.cancelDashFrames / FIGHT.hz);
     this.dashLeft = FIGHT.cancelDashFrames;
@@ -332,6 +389,8 @@ export class Fight {
   // fixed frames as the clock has run (none through a hit-stop).
   update(dt: number): void {
     const g = this.game, inp = g.input;
+    // C in a parry cancels it into the dodge, for the whiff's cost.
+    if (inp.enabled && !g.cutscenes.active && inp.hit('dash') && g.player.dashTimer <= 0 && g.player.dashCooldown <= 0 && this.guard.state.kind === 'parry' && this.parryCancel('dash')) g.player.dodge();
     // A Technique cast takes the hands; so does a dash.
     if (this.blow && g.techniques.casting) this.cancel();
     const dashing = g.player.dashTimer > 0;
@@ -343,9 +402,9 @@ export class Fight {
       // The freeze of a blow of this player's that just landed.
       const waits = g.clock.frozen && this.blow && this.blow.hit.size > 0 ? this.blow : null;
       const windup = this.windupNow();
-      if (inp.hit('punch')) this.queued = { kind: 'light', held: this.held(), left: FIGHT.bufferFrames, waits, windup };
+      if (inp.hit('punch')) this.queued = { kind: 'light', held: this.held(), left: FIGHT.bufferFrames, waits, windup, after: null };
       if (inp.hit('strike')) {
-        if (this.canStrike) this.queued = { kind: 'heavy', held: this.held(), left: FIGHT.bufferFrames, waits, windup };
+        if (this.canStrike) this.queued = { kind: 'heavy', held: this.held(), left: FIGHT.bufferFrames, waits, windup, after: null };
         else this.deny();
       }
       if (DIRS.some((d) => inp.hit(d))) this.stepAge = 0;
@@ -368,10 +427,17 @@ export class Fight {
     for (const e of g.targets()) e.fightFrame();
     if (!this.blow && this.chainLeft > 0) this.chainLeft--;
     if (this.loan && --this.loan.left <= 0) this.loan = null;
+    if (this.cancelChain > 0) this.cancelChain--;
     if (this.dashLeft > 0) this.dashLeft--;
     if (this.reel > 0) this.reel--;
-    if (this.stun > 0) this.stun--;
-    else if (this.combo.hits) this.combo.hits = this.combo.stun = 0;
+    if (this.stun > 0) {
+      // A combo parry's tap, or the whiff lag of one that ran out, before the stun counts down.
+      this.stun += this.guard.stunFrame(this.tick);
+      g.player.moveLock = Math.max(g.player.moveLock, this.stun / FIGHT.hz);
+      if (--this.stun === 0) this.guard.stunOver();
+    } else if (this.combo.hits) this.combo.hits = this.combo.stun = 0;
+    // Back on the feet and out of hitstun, the parry's window is the usual one.
+    if (this.guard.launched && this.stun === 0 && g.player.grounded && this.guard.state.kind !== 'parry' && !(this.guard.state.kind === 'up' && this.guard.state.fresh)) this.guard.launched = false;
     const o = this.own();
     // Z in a windup takes the move back; Z once it is out cancels it.
     const windup = o && !o.active ? () => { if (this.blow) this.cancel(); else t.interrupt(); } : null;
@@ -381,9 +447,13 @@ export class Fight {
     if (q) {
       if (q.waits && q.waits !== this.blow) q.waits = null;
       if (q.windup && q.windup !== this.windupNow()) q.windup = null;
+      if (q.after && q.after !== this.moveNow && q.after !== this.guard.state) q.after = null;
+      // A press made in a parry cancels it, for the whiff's cost; refused, it waits for the parry to end.
+      const parry = this.guard.state;
+      if (parry.kind === 'parry' && !q.after && !this.parryCancel(q.kind)) q.after = parry;
       if (this.tryStart(q)) this.queued = null;
-      // A press made in a parry waits for it: the punish was pressed in it.
-      else if (!q.waits && !q.windup && this.guard.state.kind !== 'parry' && --q.left <= 0) this.queued = null;
+      // A press made in a parry, or refused for want of meter, waits however long that runs.
+      else if (!q.waits && !q.windup && !q.after && this.guard.state.kind !== 'parry' && --q.left <= 0) this.queued = null;
     }
     if (this.stepAge < 99) { if (this.stepAge <= FIGHT.bufferFrames) this.dashCancel(); this.stepAge++; }
     if (this.blow) this.advance(this.blow);
@@ -410,7 +480,8 @@ export class Fight {
     if (!o && this.game.techniques.casting) return false;
     let windup = 1;
     if (o) {
-      if (!o.active) return false;
+      // Refused for want of meter: it waits for the move to end.
+      if (!o.active || p.after) return false;
       if (p.kind === 'heavy' && !this.canStrike) { this.deny(); return true; }
       // A move's own button waits for it unless it connected; a light that
       // landed goes straight into the chain's next blow, free.
@@ -419,7 +490,7 @@ export class Fight {
       if (mine && p.kind === 'light' && FIGHT.chainOnHit) this.end(b);
       else {
         const r = this.cancelInto(p.kind);
-        if (r === 'short') return true;
+        if (r === 'short') { p.after = this.moveNow; return false; }
         if (r !== 'cancel') return false;
         windup = FIGHT.cancelWindup;
       }
@@ -444,7 +515,7 @@ export class Fight {
     const g = this.game;
     const dir = this.aimDir(), tm = timing(def, windup);
     this.blowFacing = Math.atan2(-dir.x, -dir.z);
-    this.blow = { def, tm, frame: 0, dir, hit: new Set(), landed: false, drew: false, sparkT: 0, blocked: false };
+    this.blow = { def, tm, frame: 0, dir, hit: new Set(), landed: false, drew: false, sparkT: 0, blocked: false, cancelled: windup < 1 || this.cancelChain > 0 };
     this.chainLeft = 0;
     this.thrown++;
     // The feet carry the blow: in through its active frames, or back out through its recovery.
@@ -504,7 +575,7 @@ export class Fight {
       if (b.hit.has(e) || !this.inCone(e, b.def, b.dir) || g.aura.clash.involves(e)) continue;
       b.hit.add(e);
       // The body's own hands have their say first (issue #132): a dodge, a parry or a guard.
-      const out = e.defence?.take(b.def.damage, g.player.position, e.center().lerp(this.fist(b.def.hand), 0.35), b.def.kind === 'heavy') ?? null;
+      const out = e.defence?.take(b.def.damage, g.player.position, e.center().lerp(this.fist(b.def.hand), 0.35), b.def.kind === 'heavy', b.cancelled) ?? null;
       if (out) { this.guarded(b, e, f, out); if (this.blow !== b) return; continue; }
       this.connect(b, e, f);
       if (this.blow !== b) return;

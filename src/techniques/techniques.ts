@@ -83,6 +83,9 @@ export class Techniques {
   private cast_: Cast | null = null;
   // Another key pressed in a cast's windup, waiting for it to fire.
   private waiting: KeySlot | null = null;
+  // A key whose cancel the aura meter refused, waiting for the player's move
+  // (`move`, a blow or a cast) to end.
+  private after: { slot: KeySlot; move: object } | null = null;
   private cooldown: Record<KeySlot, number> = perSlot(() => 0);
   private struckRecently = 0;
   // A blow landed on the player this frame, for Pacts programmed to fire when struck.
@@ -131,6 +134,7 @@ export class Techniques {
   reset(): void {
     this.cast_ = null;
     this.waiting = null;
+    this.after = null;
     this.sign = SIGN_IDLE;
     // A blow taken as the last scene ended (a defeat) is not one in the next:
     // a Pact programmed to fire when struck would fire on the first frame.
@@ -158,6 +162,7 @@ export class Techniques {
   // sign and the kits' own state stay.
   interrupt(): void {
     this.waiting = null;
+    this.after = null;
     if (!this.cast_) return;
     if (this.cast_.held) this.def.effects.release?.(this.cast_.ctx);
     this.cast_ = null;
@@ -316,8 +321,10 @@ export class Techniques {
     // A blow still winding up is only dropped.
     let windup = 1;
     if (kind !== 'max' && !force) {
+      const move = g.fight.moveNow;
       const into = g.fight.cancelInto('cast');
-      if (into === 'short') return false;
+      // Too little meter: it comes out as the move ends, with its full windup.
+      if (into === 'short') { if (move) this.after = { slot, move }; return false; }
       if (into === 'cancel') windup = FIGHT.cancelWindup;
     }
     // A primed cast skips its wind-up and carries the sign's boost. Maximum
@@ -464,8 +471,11 @@ export class Techniques {
 
     if (!g.cutscenes.active && inp.enabled) {
       if (inp.hit('fullsign')) this.beginSign();
-      // A parry's whiff, a blockstun or a broken guard holds the hands (src/combat/guard.ts), and so do hitstun and a parried reel.
-      if (!this.signing && !g.aura.pushing && !g.fight.guard.locked && !g.fight.stunned) {
+      // A parry's whiff, a blockstun or a broken guard holds the hands
+      // (src/combat/guard.ts), and so do hitstun and a parried reel. A cast
+      // pressed in a parry cancels it, for the whiff's cost (FIGHT.parryCancel).
+      const free = !this.signing && !g.aura.pushing && !g.fight.stunned;
+      if (free && (!g.fight.guard.locked || (KEY_SLOTS.some((s) => inp.hit(s) && this.kindOf(s) !== 'max') && g.fight.parryCancel('cast')))) {
         for (const s of KEY_SLOTS) if (inp.hit(s)) this.press(s);
         if (inp.hit('tool') && !this.cast_) this.tool.use(this.def);
         this.runPrograms();
@@ -473,6 +483,12 @@ export class Techniques {
     }
     this.struckNow = false;
     this.tickSign(dt);
+    // A cast refused for want of meter comes out once the move it waited for ends.
+    if (this.after && g.fight.moveNow !== this.after.move) {
+      const slot = this.after.slot;
+      this.after = null;
+      if (!g.fight.stunned && !g.fight.guard.locked && !g.fight.moveNow) this.cast(slot);
+    }
 
     const c = this.cast_;
     if (c) {

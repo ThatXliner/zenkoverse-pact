@@ -39,10 +39,11 @@
 //   the dash on C lets strikes through for 14 frames, gives the hands back
 //   after 18, and comes again 34 frames after it began;
 //   cancels (issue #131): X pressed in a jab's windup waits for its first
-//   live frame and then cancels it, free, into a strike that winds up in 12
-//   frames, half its 24; a whiffed jab's own button waits for it to end, any
-//   other cancels it; R out of a landed strike throws a 2-frame jab; Z once a
-//   blow is out cancels it into the parry on the press;
+//   live frame and then cancels it, for 10 meter on a hit and 20 on a whiff,
+//   into a strike that winds up in 12 frames, half its 24; a whiffed jab's
+//   own button waits for it to end, any other cancels it; R out of a landed
+//   strike throws a 2-frame jab; Z once a blow is out cancels it into the
+//   parry on the press;
 //   a fresh direction out of the strike or a cast dashes at 1.8x the walk for
 //   10 frames, then walks; a direction held from before, or one out of a
 //   light, does not; strike, dash, jab is a combo, strike then jab is not;
@@ -50,9 +51,20 @@
 //   into a cast with half its windup and the cast still pays its resource, Z
 //   takes a cast's windup back and cancels a fired one, RMB cancels a fired
 //   LMB cast, a direction dashes out of one;
-//   with cancels set to cost 20 (the rules' override), a cancel spends it as
-//   a loan: no hit within 45 frames keeps it spent, a hit gives it back, and
-//   too little meter refuses the cancel;
+//   a cancel's cost is a loan: no hit within 45 frames keeps it spent, a hit
+//   gives it back;
+//   too little meter refuses a cancel out of a blow, a cast, into a cast, the
+//   dash or the guard: the bars flicker with a red tick at the price, and the
+//   press comes on the frame after the move's last, with its full windup;
+//   the combo parry: in hitstun a Z tap opens a 20-frame window from the
+//   press, once a hit; it turns back a cancelled follow-up, or any in the air,
+//   and ends the hitstun; a grounded follow-up no cancel started still lands;
+//   a window that runs out adds the 10-frame whiff lag to the hitstun, and one
+//   still open as the stun ends runs on as a parry;
+//   from a hit until back on the ground a parry lasts 20 frames, else 10;
+//   a parry cancels, window or lag, for 20: a fresh Z starts it over, R
+//   throws the jab, LMB casts, C dodges; with no meter it runs out as before
+//   and a press in it waits for its end;
 //   the aura meter fills 1.2 a point dealt, 0.8 taken, 0.3 guarded and 30 a
 //   parry, holds two bars, lights and chimes as a bar fills, and Q spends one
 //   bar (and does nothing short of one) without its own blow filling it;
@@ -69,10 +81,13 @@
 //   in the buffer waits it out, and at the 90-frame cap the player bursts
 //   free; a boss takes the whole blow and its hitstun, and its cast takes one
 //   light blow; the hand guard takes bare hands only;
+//   a level 10 enemy combo-parries the player's strike, cancel, strike loop
+//   and a level 6 takes it; the enemy's window turns back a cancelled strike
+//   and not the chain's cross;
 //   online, B takes A's chain once each, scaled as A's screen scaled it.
 // It saves the dummy's card, a raised guard, a parry and a guard break, a
-// cancel's dash, Maximum Output's card, and frame strips of a chain and an
-// aura strike.
+// cancel's dash, a refused cancel (and the meter close up), an enemy's combo
+// parry, Maximum Output's card, and frame strips of a chain and an aura strike.
 // Usage: node tools/check-fight.mjs [url] [--out captures/fight] [--port 4181] [--no-shots] [--offline-only]
 // Without a URL it serves dist/ through server/index.mjs (run `npm run build` first).
 import { chromium } from 'playwright';
@@ -717,10 +732,12 @@ await body([0, 0, 5.4]);
   // The jab landed; Z tapped 3 frames before it ends.
   const end = rules.jab.total;
   while ((await fight()).blow && (await fight()).blow.frame < end - 3) await ticks(1);
+  // A cancel costs meter: enough for this one.
+  await api((g) => { g.game.aura.meter = 100; });
   const n0 = (await fight()).cancels.length;
   await tap('KeyZ', 1);
   const f = await fight(), c = f.cancels.at(-1);
-  check(f.blow === null && f.guard.state === 'parry' && f.guard.frame === 1 && f.cancels.length === n0 + 1 && c.from === 'jab' && c.into === 'guard', `tapped 3 frames before the jab ends, the jab is cancelled into the parry on the press (${f.guard.state} frame ${f.guard.frame}, ${c?.from} into ${c?.into})`);
+  check(f.blow === null && f.guard.state === 'parry' && f.guard.frame === 1 && f.cancels.length === n0 + 1 && c.from === 'jab' && c.into === 'guard' && c.cost === 10, `tapped 3 frames before the jab ends, the jab is cancelled into the parry on the press, for 10 (${f.guard.state} frame ${f.guard.frame}, ${c?.from} into ${c?.into}, cost ${c?.cost})`);
 }
 
 console.log('\nthe dash on C is the dodge');
@@ -783,9 +800,10 @@ const since = (f, t0) => ({ log: f.log.filter((l) => l.tick > t0), cancels: f.ca
 const logged = async (t0, pred, max = 40) => { const f = await until((v) => since(v, t0).log.some(pred), max); return f ? since(f, t0).log.find(pred) : null; };
 const cr = (await fight()).cancelRules;
 
-console.log('\ncancels: once a move is out, any other action takes over, free');
-check(cr.cost === 0 && cr.whiff === 0 && cr.loan === 45 && cr.windup === 0.5 && cr.dash === 1.8 && cr.dashFrames === 10, `the rules: cancels cost ${cr.cost} on a hit and ${cr.whiff} on a whiff, a loan of ${cr.loan} frames, windup x${cr.windup}, a dash of ${cr.dash}x the walk for ${cr.dashFrames} frames`);
+console.log('\ncancels: once a move is out, any other action takes over, for aura meter');
+check(cr.cost === 10 && cr.whiff === 20 && cr.refund === true && cr.loan === 45 && cr.chain === 20 && cr.windup === 0.5 && cr.dash === 1.8 && cr.dashFrames === 10, `the rules: cancels cost ${cr.cost} on a hit and ${cr.whiff} on a whiff, a loan of ${cr.loan} frames a hit pays back, windup x${cr.windup}, a dash of ${cr.dash}x the walk for ${cr.dashFrames} frames, and a blow ${cr.chain} frames after a cancel counts as cancelled`);
 await fresh();
+await setMeter(200);
 await body([0, 0, 5.4]);
 {
   const t0 = await now();
@@ -795,13 +813,14 @@ await body([0, 0, 5.4]);
   check(mid.blow?.name === 'jab' && mid.blow.frame === 2 && since(mid, t0).cancels.length === 0, `X pressed on the jab's frame 2, in its windup, waits (${mid.blow?.name} frame ${mid.blow?.frame})`);
   const f = await until((v) => v.blow?.name === 'strike', 20);
   const c = f && since(f, t0).cancels[0], jab = f && since(f, t0).log.find((l) => l.blow === 'jab');
-  check(c?.from === 'jab' && c.frame === 3 && c.into === 'heavy' && c.connected && c.cost === 0, `the jab lands on frame 3 and X cancels it into the strike, free (${c?.from} frame ${c?.frame} into ${c?.into}, ${c?.connected ? 'on hit' : 'on whiff'}, cost ${c?.cost})`);
+  check(c?.from === 'jab' && c.frame === 3 && c.into === 'heavy' && c.connected && c.cost === 10, `the jab lands on frame 3 and X cancels it into the strike for 10 (${c?.from} frame ${c?.frame} into ${c?.into}, ${c?.connected ? 'on hit' : 'on whiff'}, cost ${c?.cost})`);
   check(c && jab?.target && c.tick === jab.tick + 1, `on the first fight frame after the jab's freeze (hit on ${jab?.tick}, cancel on ${c?.tick})`);
   check(f?.blow.startup === 12, `the strike a cancel starts winds up in half its time: ${f?.blow.startup} frames, not ${rules.strike.startup}`);
   const hit = await logged(t0, (l) => l.blow === 'strike');
   check(hit?.frame === 12, `and lands on its frame 12 (${hit?.frame}, ${hit?.target ?? 'missed'})`);
 }
 await fresh();
+await setMeter(200);
 {
   // A whiff: the jab's own button waits for it; any other cancels it.
   const t0 = await now();
@@ -816,10 +835,11 @@ await fresh();
   await tap('KeyR', 4);
   await tap('KeyX', 1);
   const g = await fight(), c = since(g, t1).cancels[0];
-  check(g.blow?.name === 'strike' && c?.from === 'jab' && !c.connected && c.cost === 0 && g.blow.startup === 12, `X on frame 4 of a jab that missed cancels it all the same, free (${c?.from} into ${c?.into}, ${c?.connected ? 'hit' : 'whiff'}, cost ${c?.cost}, windup ${g.blow?.startup})`);
+  check(g.blow?.name === 'strike' && c?.from === 'jab' && !c.connected && c.cost === 20 && g.blow.startup === 12, `X on frame 4 of a jab that missed cancels it all the same, for 20 (${c?.from} into ${c?.into}, ${c?.connected ? 'hit' : 'whiff'}, cost ${c?.cost}, windup ${g.blow?.startup})`);
   await step(60);
 }
 await fresh();
+await setMeter(200);
 await body([0, 0, 5.3]);
 {
   await api((g) => g.auraReady());
@@ -835,6 +855,7 @@ await body([0, 0, 5.3]);
 
 console.log('\ncancelling into a fresh direction dashes');
 await fresh();
+await setMeter(200);
 {
   await api((g) => g.auraReady());
   const t0 = await now();
@@ -844,7 +865,7 @@ await fresh();
   await page.keyboard.down('KeyD');
   await step(1);
   const f = await fight(), c = since(f, t0).cancels[0];
-  check(f.blow === null && c?.from === 'strike' && c.into === 'dash' && f.rushing, `D pressed after the strike's first live frame ends it in a dash (${c?.from} into ${c?.into}, dashing ${f.rushing})`);
+  check(f.blow === null && c?.from === 'strike' && c.into === 'dash' && f.rushing && c.cost === 20, `D pressed after the strike's first live frame ends it in a dash, for the whiff's 20 (${c?.from} into ${c?.into}, dashing ${f.rushing}, cost ${c?.cost})`);
   const vs = [];
   for (let i = 0; i < 14; i++) { await step(1); vs.push(await speed()); }
   const fast = vs.filter((v) => Math.abs(v - 1.8 * 4.1) < 0.05).length;
@@ -868,6 +889,7 @@ await fresh();
   await step(30);
 }
 await fresh();
+await setMeter(200);
 {
   // A direction held since before the strike came out is not a fresh one.
   const t0 = await now();
@@ -893,6 +915,7 @@ await fresh();
   // Without the dash the thug is out of reach by then.
   const link = async (dash) => {
     await fresh();
+await setMeter(200);
     await body([0, 0, 5.3]);
     await api((g) => g.auraReady());
     const t0 = await now();
@@ -915,6 +938,7 @@ await fresh();
 
 console.log('\ncasts cancel in and out, and still pay their own resource');
 await fresh();
+await setMeter(200);
 await body([0, 0, 5.4]);
 {
   await refill();
@@ -930,7 +954,7 @@ await body([0, 0, 5.4]);
   check(c0 && !c0.fired && !mid.blow && since(mid, t0).cancels.length === 0, `R pressed in a cast's windup waits for it (cast at ${c0?.t.toFixed(2)} s of ${c0?.impactAt.toFixed(2)})`);
   const f = await until((v) => v.blow !== null, 60);
   const c = f && since(f, t0).cancels[0];
-  check(c?.from === 'cast' && c.into === 'light' && f.blow.startup === 2 && !(await castOf()), `the cast fires and the jab cancels it at once, winding up in 2 frames (${c?.from} into ${c?.into}, on the cast's frame ${c?.frame})`);
+  check(c?.from === 'cast' && c.into === 'light' && f.blow.startup === 2 && !(await castOf()) && c.cost === (c.connected ? 10 : 20), `the cast fires and the jab cancels it at once, winding up in 2 frames, for ${c?.cost} out of a cast that ${c?.connected ? 'hit' : 'missed'} (${c?.from} into ${c?.into}, on the cast's frame ${c?.frame})`);
   await step(40);
   await refill();
   const t1 = await now();
@@ -940,11 +964,12 @@ await body([0, 0, 5.4]);
   await click('left', 1);
   const cast = await castOf(), g = await fight(), k = since(g, t1).cancels[0];
   const r1 = await api((g) => g.game.techniques.resource);
-  check(cast && k?.from === 'jab' && k.into === 'cast' && Math.abs(cast.impactAt - plain.impactAt * 0.5) < 0.01, `a jab that landed cancels into a cast whose windup is ${cast?.impactAt.toFixed(3)} s, half of ${plain?.impactAt.toFixed(3)} s (${k?.from} into ${k?.into})`);
+  check(cast && k?.from === 'jab' && k.into === 'cast' && k.cost === 10 && Math.abs(cast.impactAt - plain.impactAt * 0.5) < 0.01, `a jab that landed cancels into a cast whose windup is ${cast?.impactAt.toFixed(3)} s, half of ${plain?.impactAt.toFixed(3)} s, for 10 (${k?.from} into ${k?.into}, cost ${k?.cost})`);
   check(r1 < r0, `the cast still pays its ${Math.round(r0 - r1)} Fuel`);
   await step(60);
 }
 await fresh();
+await setMeter(200);
 {
   await refill();
   const t0 = await now();
@@ -986,13 +1011,12 @@ await fresh();
 console.log('\na cancel is a loan: a hit soon after pays back what it cost');
 await fresh();
 {
-  const was = await api((g) => g.rules({ cancelCost: 20, cancelOnWhiffCost: 20 }));
   await setMeter(50);
   const t0 = await now();
   await tap('KeyR', 4);
   await tap('KeyX', 1);
   const f = await fight(), c = since(f, t0).cancels[0];
-  check(c?.cost === 20 && Math.abs(f.meter.value - 30) < 1e-6 && f.loan?.amount === 20, `with cancels set to cost 20, a whiffed jab cancelled into X spends 20 (meter ${f.meter.value.toFixed(1)}), lent for ${f.loan?.left} frames`);
+  check(c?.cost === 20 && Math.abs(f.meter.value - 30) < 1e-6 && f.loan?.amount === 20, `a whiffed jab cancelled into X spends 20 (meter ${f.meter.value.toFixed(1)}), lent for ${f.loan?.left} frames`);
   await ticks(46);
   const g = await fight();
   check(g.loan === null && Math.abs(g.meter.value - 30) < 1e-6, `no hit inside 45 frames: the loan lapses and the meter stays at ${g.meter.value.toFixed(1)}`);
@@ -1002,19 +1026,332 @@ await fresh();
   const t1 = await now();
   await tap('KeyR', 1);
   await logged(t1, (l) => l.target === 'thug', 6);
+  const m1 = (await meterOf()).value;
   await tap('KeyX', 1);
+  const k = await until((v) => since(v, t1).cancels.length > 0, 15), kc = k && since(k, t1).cancels[0];
+  check(kc?.cost === 10 && Math.abs(k.meter.value - (m1 - 10)) < 1e-6 && k.loan?.amount === 10, `a jab that landed cancelled into X spends 10 (meter ${m1.toFixed(1)} to ${k.meter.value.toFixed(1)})`);
   await logged(t1, (l) => l.blow === 'strike', 30);
   const h = await fight();
   const refund = h.meter.log.filter((l) => l.t === 'refund' && l.tick > t1);
-  check(refund.length === 1 && refund[0].n === 20 && h.loan === null, `jab, X cancel for 20, and the strike lands 12 frames later: the 20 comes back (${refund.length ? `refund ${refund[0].n}` : 'no refund'}, meter ${h.meter.value.toFixed(1)})`);
+  check(refund.length === 1 && refund[0].n === 10 && h.loan === null, `and the strike lands 12 frames later: the 10 comes back (${refund.length ? `refund ${refund[0].n}` : 'no refund'}, meter ${h.meter.value.toFixed(1)})`);
   await step(60);
-  await setMeter(10);
-  const t2 = await now(), d0 = (await fight()).denied;
+}
+
+console.log('\ntoo little meter: the cancel does not happen, and the press waits for the move to end');
+// Each block reads the frame a press made under the price comes out on: the
+// frame after the move's last, as a buffered press comes, with its full windup.
+const refusedSince = (f, t0) => f.refusals.filter((r) => r.tick > t0);
+// Fight frames until the player's blow is `name` at frame 1; the tick before it and the blow then.
+const firstFrameOf = async (name, max = 60) => {
+  let before = await fight();
+  for (let i = 0; i < max; i++) {
+    await ticks(1);
+    const f = await fight();
+    if (f.blow?.name === name && f.blow.frame === 1) return { before, f };
+    before = f;
+  }
+  return null;
+};
+await fresh();
+{
+  await setMeter(15);
+  const t0 = await now();
   await tap('KeyR', 4);
-  await tap('KeyX', 6);
-  const k = await fight();
-  check(since(k, t2).cancels.length === 0 && k.blow?.name === 'jab' && k.denied > d0, `with ${(await meterOf()).value.toFixed(1)} in the meter it is refused and the jab runs on (${k.blow?.name}, refusal ${k.denied > d0 ? 'marked' : 'not marked'})`);
-  await api((g, was) => g.rules(was), was);
+  const j = await fight(), jab1 = j.tick - j.blow.frame + 1;
+  await tap('KeyX', 1);
+  const f = await fight(), r = refusedSince(f, t0)[0];
+  check(r?.from === 'jab' && r.into === 'heavy' && r.cost === 20 && f.blow?.name === 'jab' && f.meter.value === 15 && since(f, t0).cancels.length === 0, `X on frame 4 of a whiffed jab with 15 in the meter is refused (${r ? `${r.from} into ${r.into}, needs ${r.cost}` : 'no refusal'}); the jab runs on (frame ${f.blow?.frame}) and the meter keeps its ${f.meter.value}`);
+  const flick = await page.waitForSelector('.aura-meter .bars.short > i > u', { timeout: 300 }).then(() => true, () => false);
+  const tick = await page.evaluate(() => document.querySelector('.aura-meter .bars.short > i > u')?.style.left ?? null);
+  check(flick && tick === '20%', `the meter's bars dim and flicker once, with a red tick at the price (${flick ? `flickering, tick at ${tick}` : 'still'})`);
+  if (shots) {
+    await shotAt('refused-cancel');
+    // The meter, close up: the bars over the aura's name, the red tick at 20.
+    await sharp(join(out, 'refused-cancel.png')).extract({ left: 0, top: 640, width: 320, height: 60 }).resize(1280).toFile(join(out, 'refused-cancel-meter.png'));
+  }
+  const s = await firstFrameOf('strike');
+  check(s?.f.tick - jab1 === rules.jab.total && s.f.blow.startup === rules.strike.startup && since(s.f, t0).cancels.length === 0, `the strike comes ${s?.f.tick - jab1} frames after the jab's first, on the frame after its ${rules.jab.total}, with its full ${s?.f.blow.startup}-frame windup, and nothing is cancelled`);
+  await step(80);
+}
+await fresh();
+await body([0, 0, 5.4]);
+{
+  await setMeter(9);
+  const t0 = await now();
+  await tap('KeyR', 1);
+  await logged(t0, (l) => l.target === 'thug', 6);
+  await setMeter(9);
+  await tap('KeyX', 1);
+  const f = await until((v) => refusedSince(v, t0).length > 0, 15), r = f && refusedSince(f, t0)[0];
+  check(r?.into === 'heavy' && r.cost === 10 && f.blow?.name === 'jab' && since(f, t0).cancels.length === 0, `a jab that landed, with 9 in the meter: X is refused (needs ${r?.cost}) and the jab runs on (frame ${f?.blow?.frame})`);
+  // The refused X came out as the jab ended and threw the thug clear: a fresh one.
+  await fresh();
+  await body([0, 0, 5.4]);
+  await setMeter(10);
+  const t1 = await now();
+  await tap('KeyR', 1);
+  await logged(t1, (l) => l.target === 'thug', 6);
+  await setMeter(10);
+  await tap('KeyX', 1);
+  const g = await until((v) => since(v, t1).cancels.length > 0, 15), c = g && since(g, t1).cancels[0];
+  check(c?.into === 'heavy' && c.cost === 10 && g.meter.value === 0 && g.blow?.name === 'strike' && refusedSince(g, t1).length === 0, `with exactly 10 it goes through and empties the meter (${c?.from} into ${c?.into}, meter ${g?.meter.value})`);
+  await step(80);
+}
+await fresh();
+{
+  // Out of a cast and into one: the same price, and a refused one waits the same way.
+  await refill();
+  await click('left', 1);
+  const plain = await castOf();
+  await api((g) => g.game.techniques.interrupt());
+  await refill();
+  await step(30);
+  await setMeter(15);
+  const t0 = await now();
+  await click('left', 1);
+  for (let i = 0; i < 60 && !(await castOf())?.fired; i++) await ticks(1);
+  await tap('KeyR', 1);
+  const f = await fight(), r = refusedSince(f, t0)[0];
+  check(r?.from === 'cast' && r.into === 'light' && r.cost === 20 && (await castOf()) && !f.blow, `R once a cast that hit nothing has fired, with 15 in the meter: refused (${r?.from} into ${r?.into}, needs ${r?.cost}), and the cast plays on`);
+  let castLeft = 0;
+  for (let i = 0; i < 90 && (await castOf()); i++) { await ticks(1); castLeft++; }
+  const j = await fight();
+  check(j.blow?.name === 'jab' && j.blow.frame === 1 && j.blow.startup === rules.jab.startup && since(j, t0).cancels.length === 0, `the jab comes on the frame the cast ends, ${castLeft} frames on, with its full ${j.blow?.startup}-frame windup`);
+  await step(60);
+  await body([0, 0, 5.4]);
+  await refill();
+  const t1 = await now();
+  await tap('KeyR', 1);
+  await logged(t1, (l) => l.target === 'thug', 6);
+  await setMeter(5);
+  await click('left', 1);
+  const g = await fight(), q = refusedSince(g, t1)[0];
+  check(q?.from === 'jab' && q.into === 'cast' && q.cost === 10 && !(await castOf()) && g.blow?.name === 'jab', `LMB after a jab that landed, with 5 in the meter: refused (${q?.from} into ${q?.into}, needs ${q?.cost}), and the jab runs on`);
+  let c = null;
+  for (let i = 0; i < 30 && !(c = await castOf()); i++) await ticks(1);
+  const h = await fight();
+  check(c && Math.abs(c.impactAt - plain.impactAt) < 0.01 && since(h, t1).cancels.length === 0 && !h.blow, `the cast comes as the jab ends, with its full windup (${c?.impactAt.toFixed(3)} s of ${plain.impactAt.toFixed(3)})`);
+  await step(60);
+}
+await fresh();
+{
+  // The cancel's dash pays the price too.
+  await api((g) => g.auraReady());
+  await setMeter(15);
+  const t0 = await now();
+  await tap('KeyX', 1);
+  await until((v) => v.blow?.frame >= 28, 40);
+  await page.keyboard.down('KeyD');
+  await step(1);
+  const f = await fight(), r = refusedSince(f, t0)[0];
+  await step(3);
+  const g = await fight();
+  await page.keyboard.up('KeyD');
+  check(r?.from === 'strike' && r.into === 'dash' && r.cost === 20 && !f.rushing && g.blow?.name === 'strike' && refusedSince(g, t0).length === 1, `D out of the strike with 15 in the meter does not dash (${r?.from} into ${r?.into}, needs ${r?.cost}); the strike runs on and is refused once, not every frame`);
+  await step(60);
+}
+await fresh();
+{
+  // Z: the guard comes up as the move ends, counted from then.
+  await setMeter(0);
+  const t0 = await now();
+  await tap('KeyR', 5);
+  const j = await fight(), jab1 = j.tick - j.blow.frame + 1;
+  await tap('KeyZ', 1);
+  const f = await fight(), r = refusedSince(f, t0)[0];
+  check(r?.into === 'guard' && r.cost === 20 && f.blow?.name === 'jab' && f.guard.state === 'down', `Z on frame 6 of a whiffed jab with an empty meter is refused (needs ${r?.cost}); the jab runs on`);
+  const g = await until((v) => v.guard.state !== 'down', 20);
+  check(g?.tick - jab1 === rules.jab.total && g.guard.state === 'parry' && g.guard.frame === 1, `the parry comes ${g?.tick - jab1} frames after the jab's first, on the frame after its ${rules.jab.total}, at its frame ${g?.guard.frame}`);
+  await step(60);
+}
+
+console.log('\nthe combo parry: in hitstun, a Z tap turns back a cancelled follow-up, or any in the air');
+// The blows here reach the player through the guard as an enemy's do
+// (Guard.take), with or without the mark of a cancel: no enemy cancels.
+const strikeMe = (stun, cancelled = false) => api((g, stun, cancelled) => {
+  const G = g.game, V = G.player.position.constructor, p = G.player.position;
+  // A run of blows here: none of the moment of protection a hurt gives.
+  G.combat.invuln = 0;
+  return G.fight.guard.take({ from: new V(p.x, p.y + 1, p.z - 1.4), damage: 2, heavy: false, by: null, hitstun: stun, cancelled }).outcome;
+}, stun, cancelled);
+const mortal = () => api((g) => { const G = g.game; g.god(false); G.combat.hp = G.combat.maxHp = 1000; });
+const gv = async () => (await fight()).guard;
+// Fight frames until the guard logs a combo parry's tap; that fight view.
+const tapped = async () => until((v) => v.guard.log.at(-1)?.t === 'tap', 10);
+check(cr.comboParry === true && cr.launchedWindow === 20, `the rules: combo parry ${cr.comboParry ? 'on' : 'off'}; a parry lasts ${cr.launchedWindow} frames from a hit until back down`);
+await fresh();
+await mortal();
+await step(10);
+{
+  const o = await strikeMe(30);
+  await tap('KeyZ', 1);
+  const f = await tapped();
+  check(o === 'hit' && f?.guard.stunParry === 20 && f.guard.launched && f.guard.window === 20 && f.held.stun > 0, `hit for 30 frames, a Z tap opens a 20-frame window from the press (${f?.guard.stunParry} left, launched ${f?.guard.launched}, stun ${f?.held.stun})`);
+  await ticks(4);
+  const p = await strikeMe(30, true);
+  const g = await fight();
+  check(p === 'parried' && g.held.stun === 0 && g.guard.log.at(-1).combo === true, `a follow-up a cancel started, 4 frames on, is parried (${p}) and the hitstun ends (stun ${g.held.stun})`);
+  await step(40);
+}
+await fresh();
+await mortal();
+await step(10);
+{
+  await strikeMe(30);
+  await tap('KeyZ', 1);
+  const f = await tapped();
+  await ticks(3);
+  await tap('KeyZ', 1);
+  const g = await gv();
+  check(f && g.stunParry === f.guard.stunParry - 4 && g.log.filter((l) => l.t === 'tap').length === f.guard.log.filter((l) => l.t === 'tap').length, `one tap a hit: a second tap 4 frames on opens nothing (${g.stunParry} left, not 20)`);
+  const o = await strikeMe(30);
+  const h = await fight();
+  check(o === 'hit' && h.held.stun === 30 && h.guard.stunParry === 0, `on the ground, a follow-up no cancel started still lands (${o}, stun ${h.held.stun}): strings that need no cancel still combo`);
+  await tap('KeyZ', 1);
+  const k = await tapped();
+  check(k?.guard.stunParry === 20, `the new hit gives a new tap (${k?.guard.stunParry} left)`);
+  await step(60);
+}
+await fresh();
+await mortal();
+await step(10);
+{
+  // A window that runs out in hitstun adds the parry's whiff lag to it.
+  await strikeMe(40);
+  await tap('KeyZ', 1);
+  const f = await tapped();
+  const seen = [];
+  for (let i = 0; i < 22; i++) { await ticks(1); const v = await fight(); seen.push({ k: v.tick - f.tick, stun: v.held.stun, left: v.guard.stunParry }); }
+  const end = seen.find((s) => s.left === 0), prev = seen[seen.indexOf(end) - 1];
+  check(end?.k === 20 && end.stun === prev.stun - 1 + 10, `the window runs out 20 frames after the tap and the stun grows by the whiff lag: ${prev?.stun} then ${end?.stun} (10 more, less the frame)`);
+  await step(80);
+}
+await fresh();
+await mortal();
+await step(10);
+{
+  // Still open as the hitstun ends: it carries on as a parry, counted from the tap.
+  await strikeMe(8);
+  await tap('KeyZ', 1);
+  const f = await tapped();
+  const g = await until((v) => v.held.stun === 0, 20);
+  const k = g.tick - f.tick + 1;
+  check(g.guard.state === 'parry' && g.guard.frame === k && g.guard.parrying, `the stun ends ${k - 1} frames after the tap and the parry runs on at its frame ${g.guard.frame}, still turning blows back`);
+  const w = await until((v) => v.guard.state !== 'parry', 40);
+  const whiff = w.guard.log.at(-1);
+  check(whiff?.t === 'whiff' && whiff.frame === 30, `its window and lag end on its frame ${whiff?.frame} (20 + 10)`);
+  await step(30);
+}
+await fresh();
+await mortal();
+await step(10);
+{
+  // In the air, any follow-up can be parried.
+  await api((g) => { g.teleport([0, 6, 7]); });
+  await step(2);
+  await strikeMe(30);
+  await tap('KeyZ', 1);
+  await tapped();
+  await ticks(3);
+  const air = await api((g) => !g.game.player.grounded);
+  const o = await strikeMe(30);
+  check(air && o === 'parried', `hit in the air, tapped, and a follow-up no cancel started is parried all the same (${o}, in the air ${air})`);
+  await step(90);
+}
+
+console.log('\nthe launched parry window: from being hit until back down, a parry lasts 20 frames');
+await fresh();
+await mortal();
+await step(10);
+{
+  await tap('KeyZ', 1);
+  const seen = [];
+  for (let i = 0; i < 14; i++) { const v = await gv(); if (v.state === 'parry') seen.push([v.frame, v.parrying]); await ticks(1); }
+  const lastOn = Math.max(...seen.filter(([, p]) => p).map(([f]) => f));
+  check(lastOn === 10 && (await gv()).window === 10, `on the feet and unhit, a tap parries to its frame ${lastOn}`);
+  await step(40);
+  await api((g) => { g.teleport([0, 7, 7]); });
+  await step(2);
+  await strikeMe(6);
+  await until((v) => v.held.stun === 0, 20);
+  const up = await api((g) => !g.game.player.grounded);
+  await tap('KeyZ', 1);
+  const on = [];
+  let whiff = null;
+  for (let i = 0; i < 40; i++) {
+    const v = await gv();
+    if (v.state === 'parry') on.push([v.frame, v.parrying]);
+    if (v.log.at(-1)?.t === 'whiff' && !whiff) whiff = v.log.at(-1);
+    if (v.state === 'down' && on.length) break;
+    await ticks(1);
+  }
+  const last = Math.max(...on.filter(([, p]) => p).map(([f]) => f));
+  check(up && last === 20 && whiff?.frame === 30, `hit in the air, out of the stun and still falling, a tap parries to its frame ${last} and its lag ends on ${whiff?.frame} (20 + 10)`);
+  await until((v) => v.guard.launched === false, 120);
+  const g = await gv();
+  check(!g.launched && g.window === 10 && (await api((g) => g.game.player.grounded)), `back on the ground the window is ${g.window} again`);
+  await step(30);
+}
+
+console.log('\nthe parry cancels, window or lag, for the whiff cost');
+check(cr.parryCancel === true, 'the rules: a parry cancels for the whiff cost (20)');
+await fresh();
+{
+  await setMeter(100);
+  const t0 = await now();
+  await tap('KeyZ', 1);
+  await until((v) => v.guard.state === 'parry' && v.guard.frame === 5, 10);
+  await tap('KeyZ', 1);
+  const f = await fight(), c = since(f, t0).cancels.at(-1);
+  check(c?.from === 'parry' && c.into === 'guard' && c.cost === 20 && c.frame === 6 && f.guard.state === 'parry' && f.guard.frame === 1 && f.meter.value === 80, `a fresh Z tap on the parry's frame ${c?.frame} starts it over at frame ${f.guard.frame} for ${c?.cost} (meter ${f.meter.value})`);
+  await step(50);
+  await setMeter(100);
+  const t1 = await now();
+  await tap('KeyZ', 1);
+  await until((v) => v.guard.state === 'parry' && v.guard.frame === 13, 20);
+  await tap('KeyR', 1);
+  const g = await fight(), k = since(g, t1).cancels.at(-1);
+  check(k?.from === 'parry' && k.into === 'light' && g.guard.state === 'down' && g.blow?.name === 'jab' && g.blow.frame === 1 && g.meter.value === 80, `R in its whiff lag (frame ${k?.frame}) throws the jab on the press (${g.blow?.name} frame ${g.blow?.frame}), for 20`);
+  await step(50);
+  await refill();
+  await setMeter(100);
+  const t2 = await now();
+  await tap('KeyZ', 1);
+  await until((v) => v.guard.state === 'parry' && v.guard.frame === 8, 20);
+  await click('left', 1);
+  const h = await fight(), cc = since(h, t2).cancels.at(-1), cast = await castOf();
+  check(cc?.from === 'parry' && cc.into === 'cast' && cast && !cast.fired && h.meter.value === 80, `LMB in the window casts (${cast ? 'casting' : 'nothing'}), for 20`);
+  await step(80);
+  await setMeter(100);
+  const t3 = await now();
+  await tap('KeyZ', 1);
+  await until((v) => v.guard.state === 'parry' && v.guard.frame === 8, 20);
+  await tap('KeyC', 1);
+  const d = await fight(), dc = since(d, t3).cancels.at(-1);
+  check(dc?.from === 'parry' && dc.into === 'dash' && d.guard.dodge !== null && d.meter.value === 80, `C in the window dodges (dodge frame ${d.guard.dodge}), for 20`);
+  await step(60);
+}
+await fresh();
+{
+  // With no meter it plays out as before.
+  await setMeter(0);
+  const t0 = await now();
+  await tap('KeyZ', 1);
+  await until((v) => v.guard.state === 'parry' && v.guard.frame === 5, 10);
+  await tap('KeyZ', 1);
+  const f = await fight(), r = refusedSince(f, t0)[0];
+  check(r?.from === 'parry' && r.into === 'guard' && f.guard.state === 'parry' && f.guard.frame === 6 && since(f, t0).cancels.length === 0, `with an empty meter a fresh tap is refused (${r?.from} into ${r?.into}) and the parry runs on (frame ${f.guard.frame})`);
+  const w = await until((v) => v.guard.state !== 'parry', 30);
+  check(w?.guard.log.at(-1).t === 'whiff' && w.guard.log.at(-1).frame === 20 && w.guard.state === 'down', `it ends on its frame ${w?.guard.log.at(-1).frame} as before, and the old tap brings no parry after it (${w?.guard.state})`);
+  await step(40);
+  const t1 = await now();
+  await tap('KeyZ', 1);
+  await until((v) => v.guard.state === 'parry' && v.guard.frame === 12, 20);
+  await tap('KeyR', 1);
+  const g = await fight();
+  check(g.guard.state === 'parry' && !g.blow && refusedSince(g, t1).length === 1, `R in its lag with an empty meter is refused, and waits`);
+  const s = await firstFrameOf('jab', 20);
+  check(s?.before.guard.state === 'parry' && s.before.guard.frame === 19 && s.f.guard.state === 'down', `the jab comes on the frame the parry ends (parry frame ${s?.before.guard.frame} the frame before)`);
   await step(40);
 }
 
@@ -1116,6 +1453,7 @@ console.log('\nCPU levels 1 to 10, as in Inkbout and Smash');
   check(sk[1].guards && !sk[3].dodges && sk[4].dodges && !sk[6].parries && sk[7].parries, 'guarding from level 1, dodging from 4, parrying from 7');
   check(sk[1].slip > 0.4 && sk[9].slip > 0 && sk[9].slip < 0.1 && sk[10].slip === 0, `misjudging: L1 ${sk[1].slip}, L9 ${sk[9].slip}, L10 ${sk[10].slip}`);
   check(sk[1].taste.guard === 0.6 && sk[6].taste.guard < 1 && sk[7].taste.guard === 1, `below 7 a new player's taste for the guard (L1 ${sk[1].taste.guard}, L6 ${sk[6].taste.guard.toFixed(2)}, L7 ${sk[7].taste.guard})`);
+  check(sk[7].sharp === 0.28 && sk[8].sharp === 0.38 && sk[9].sharp === 1 && sk[10].sharp === 1, `caught in a cancel loop, a level that parries tries a combo parry: L7 ${sk[7].sharp}, L8 ${sk[8].sharp}, L9 ${sk[9].sharp}, L10 ${sk[10].sharp}`);
   await fresh();
   const roles = await api(() => { const G = window.game.game, V = G.player.position.constructor; const out = {}; for (const k of ['thug', 'runner', 'bruiser', 'husk', 'hand', 'kuroda', 'ancient']) { const e = G.encounters.spawn(k, new V(0, -50, 0)); out[k] = e.level; } G.encounters.reset(); return out; });
   check(roles.thug === 1 && roles.runner === 2 && roles.bruiser === 3 && roles.husk === 4 && roles.hand === 5 && roles.kuroda === 9 && roles.ancient === 10, `each enemy's level: ${Object.entries(roles).map(([k, v]) => `${k} ${v}`).join(', ')}`);
@@ -1268,6 +1606,67 @@ await swinging();
   await untilStrike(20);
   const b = await fight();
   check(b.held.stun === 0 && b.guard.evading && b.held.combo.hits === 0, `at 90 frames of combo stun the next blow bursts the player free: no stun, blows pass through a moment`);
+}
+
+console.log('\nan enemy that parries breaks the player\'s cancel loop with a combo parry');
+{
+  // Strike, then strike again out of a cancel, the body held in place. Its
+  // hands sit idle for the first strike, then wake at `level`.
+  const loop = async (level) => {
+    await fresh();
+    await setMeter(200);
+    await body([0, 0, 5.3]);
+    await awake(0, level, false);
+    await api((g) => { g.game.encounters.enemies[0].threatened = () => undefined; });
+    await api((g) => g.auraReady());
+    await step(2);
+    const t0 = await now();
+    await tap('KeyX', 1);
+    for (let i = 0; i < 40 && !since(await fight(), t0).log.some((l) => l.blow === 'strike'); i++) { await ticks(1); await hold(); }
+    await awake(0, level, true);
+    await page.keyboard.press('KeyX');
+    let second = null;
+    for (let i = 0; i < 40 && !second; i++) { await ticks(1); await hold(); second = since(await fight(), t0).log.filter((l) => l.blow === 'strike')[1] ?? null; }
+    const f = await fight();
+    return { second, f, hands: f.bodies[0].hands, cancel: since(f, t0).cancels[0] };
+  };
+  const top = await loop(10);
+  const taps = top.hands.log.filter((l) => l.t === 'tap');
+  check(top.cancel?.into === 'heavy' && top.cancel.connected && top.cancel.cost === 10, `the second strike comes out of a cancel, for 10 (${top.cancel?.from} into ${top.cancel?.into})`);
+  check(taps.length === 1 && top.second?.guard === 'parried' && top.f.held.reel > 0, `level 10, in the first strike's hitstun, taps once and parries the cancelled strike (${top.second?.guard ?? top.second?.target ?? 'nothing'}); the player reels (${top.f.held.reel} frames left)`);
+  if (shots) { await step(2); await shotAt('combo-parry'); }
+  await step(80);
+  const low = await loop(6);
+  check(low.second?.target === 'thug' && !low.second.guard && !low.hands.log.some((l) => l.t === 'tap'), `level 6, which does not parry, takes it (${low.second?.guard ?? (low.second?.target ? 'hit' : 'missed')})`);
+  await step(80);
+}
+await fresh();
+await body([0, 0, 5.4]);
+{
+  // The rule itself, on a still body with its window held open: a follow-up
+  // no cancel started lands on the ground, and a cancelled one is turned back.
+  await setMeter(200);
+  await awake(0, 10, false);
+  // The window held open and the hitstun long enough for a cancelled strike's 12-frame windup.
+  const open = () => api((g) => { const e = g.game.encounters.enemies[0]; e.defence.stunParry = 20; e.hitstun = 30; });
+  const t0 = await now();
+  await tap('KeyR', 1);
+  await logged(t0, (l) => l.blow === 'jab' && l.target === 'thug', 6);
+  await open();
+  await page.keyboard.press('KeyR');
+  const c = await logged(t0, (l) => l.blow === 'cross', 20);
+  const air = !(await api((g) => g.game.encounters.enemies[0].grounded));
+  check(c?.target === 'thug' && !c.guard && !air, `in hitstun with the window open, the chain's cross (no cancel) lands on the ground (${c?.guard ?? 'hit'})`);
+  await step(60);
+  const t1 = await now();
+  await tap('KeyR', 1);
+  await logged(t1, (l) => l.blow === 'jab' && l.target === 'thug', 6);
+  await open();
+  await page.keyboard.press('KeyX');
+  const x = await logged(t1, (l) => l.blow === 'strike', 30);
+  const xair = !(await api((g) => g.game.encounters.enemies[0].grounded));
+  check(x?.guard === 'parried' && !xair, `the same window turns back a strike a cancel started, on the ground (${x?.guard ?? 'hit'})`);
+  await step(80);
 }
 
 console.log('\nthe hand guard takes bare hands only');

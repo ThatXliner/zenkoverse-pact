@@ -46,17 +46,22 @@ export function AuraMeter() {
 // The aura meter (issue #131): two bars over the aura's name that only the fight
 // fills, by hits dealt and taken. A full bar lights in the aura's colour and
 // flashes once as it fills; Q (Maximum Output) spends one. Folded away until
-// there is something in it.
+// there is something in it. A cancel the meter can't pay for dims the bars
+// and flickers them once, empty or not, with a thin red tick where the meter
+// would have had to reach: that is why nothing snapped off.
 function MeterBars() {
   const m = auraUi.meter.value;
   const flash = useMoved(String(m.filled), 900);
+  const refused = meleeUi.short.value;
+  const short = useMoved(String(refused.at), 420);
   const n = Math.round(FIGHT.meterMax / FIGHT.meterBar);
   const full = Math.floor(m.value / FIGHT.meterBar + 1e-6);
   return (
-    <div class={`bars ${m.value > 0.5 ? 'on' : ''} ${flash ? 'filled' : ''}`} data-meter={Math.round(m.value)} data-full={full} title={`Aura meter: hits fill it. ${keyLabel('max')} spends a bar.`}>
+    <div class={`bars ${m.value > 0.5 || short ? 'on' : ''} ${flash ? 'filled' : ''} ${short ? 'short' : ''}`} data-meter={Math.round(m.value)} data-full={full} data-short={short ? 'yes' : 'no'} title={`Aura meter: hits fill it, cancels spend it. ${keyLabel('max')} spends a bar.`}>
       {Array.from({ length: n }, (_, i) => {
         const f = Math.max(0, Math.min(1, (m.value - i * FIGHT.meterBar) / FIGHT.meterBar));
-        return <i key={i} class={f >= 1 - 1e-6 ? 'full' : ''}><b style={{ width: `${f * 100}%` }} /></i>;
+        const need = (refused.cost - i * FIGHT.meterBar) / FIGHT.meterBar;
+        return <i key={i} class={f >= 1 - 1e-6 ? 'full' : ''}><b style={{ width: `${f * 100}%` }} />{short && need > 0 && need <= 1 && <u style={{ left: `${need * 100}%` }} />}</i>;
       })}
     </div>
   );

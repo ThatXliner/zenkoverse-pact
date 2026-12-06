@@ -114,6 +114,22 @@ export class PlayerController {
     this.rush.left = seconds;
   }
   get rushing(): boolean { return this.rush.left > 1e-4; }
+
+  // The dash on C, started from outside the keys' frame: a parry cancelled
+  // into the dodge (src/combat/fight.ts). Along the wish, else the facing.
+  dodge(): void {
+    if (this.dashTimer > 0 || this.dashCooldown > 0 || this.rooted > 0 || this.moveLock > 0) return;
+    this.beginDash(this.wish, new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)));
+  }
+
+  private beginDash(wish: THREE.Vector3, facing: THREE.Vector3): void {
+    this.dashDir.copy(wish.lengthSq() > 0.01 ? wish.clone().normalize() : facing);
+    this.dashTimer = 0.17;
+    // The dash is the fight's dodge: its frames and cooldown are the rules'.
+    this.dashCooldown = (FIGHT.dodgeIFrames + FIGHT.dodgeRecovery + FIGHT.dodgeCooldown) / FIGHT.hz;
+    this.velocity.y = Math.max(this.velocity.y, 0.5);
+    this.events.onDash();
+  }
   // The walk's pace before the sprint and every slowing, in m/s.
   static readonly WALK = 4.1;
 
@@ -167,14 +183,7 @@ export class PlayerController {
     if (this.dashTimer > 0) {
       this.dashTimer -= dt;
       planar.copy(this.dashDir).multiplyScalar(13.5);
-    } else if (input.hit('dash') && this.canDash && this.dashCooldown <= 0 && !locked) {
-      this.dashDir.copy(wish.lengthSq() > 0.01 ? wish.clone().normalize() : facing);
-      this.dashTimer = 0.17;
-      // The dash is the fight's dodge: its frames and cooldown are the rules'.
-      this.dashCooldown = (FIGHT.dodgeIFrames + FIGHT.dodgeRecovery + FIGHT.dodgeCooldown) / FIGHT.hz;
-      this.velocity.y = Math.max(this.velocity.y, 0.5);
-      this.events.onDash();
-    }
+    } else if (input.hit('dash') && this.canDash && this.dashCooldown <= 0 && !locked) this.beginDash(wish, facing);
 
     this.velocity.x = planar.x; this.velocity.z = planar.z;
     if (footing.kind === 'cling') this.velocity.y = footing.climb.y;

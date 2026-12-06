@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Game } from '../app/game';
 import type { Enemy } from './enemies';
 import type { Mark } from '../techniques/mark';
-import { FIGHT, blockstunOf, skillAt, type Skill } from './rules';
+import { FIGHT, blockstunOf, parryWindowOf, skillAt, type Skill } from './rules';
 import type { StrikeOutcome } from './guard';
 
 // An enemy's hands on the player's rules (issue #132): the same guard on the
@@ -13,12 +13,17 @@ import type { StrikeOutcome } from './guard';
 // often it misjudges, whether it knows to dodge or to time a parry, and how
 // often it guards ahead of a blow instead of on sight of one.
 //
+// Caught in the player's cancel loop or thrown into the air, a level that
+// parries (7 and up) can break it with a combo parry (FIGHT.comboParry): once
+// it has seen the follow-up for its reaction time, it taps the guard in its
+// hitstun, as often as its level is sharp.
+//
 // It runs on the fight's fixed frames (Enemy.fightFrame), and every bare-hand
 // blow of the player's that reaches the body comes through `take` first.
 
 // What the guard is doing, as the player's does. `up`: raised, `frame`
-// counted from the press, `fresh` when pressed (so it parries until
-// FIGHT.parryWindow). `parry`: a tap let go, its window and then its whiff lag.
+// counted from the press, `fresh` when pressed (so it parries until its
+// window). `parry`: a tap let go, its window and then its whiff lag.
 // `blockstun`: a blow just blocked holds it.
 type GuardState =
   | { kind: 'down' }
@@ -29,10 +34,11 @@ type GuardState =
 // The player's move as an enemy sees it (Fight.threatTo): an id, the fight
 // frame it began on and the one its first live frame lands on, and whether it
 // is heavy (the aura strike or a cast).
-export interface Threat { id: object; since: number; impact: number; heavy: boolean }
+// `cancelled`: a cancel started it.
+export interface Threat { id: object; since: number; impact: number; heavy: boolean; cancelled: boolean }
 
 // What the brain chose last, for the checks and the playtest.
-export type Answer = 'guard' | 'parry' | 'dodge' | 'none' | 'read';
+export type Answer = 'guard' | 'parry' | 'dodge' | 'none' | 'read' | 'tap';
 export interface DefenceLog { tick: number; t: StrikeOutcome | 'whiff' | Answer; slip?: boolean }
 
 const PAPER = 0xf3eee4;
@@ -58,6 +64,15 @@ export class Defence {
   private answered: object | null = null;
   // A parry turned the player's blow back: the frames its counter can still open.
   counterLeft = 0;
+  // From a bare-hand hit until back on the ground and out of hitstun: the
+  // parry's window is FIGHT.launchedParryWindow.
+  launched = false;
+  // The combo parry: frames left of the window this hit's tap opened, whether
+  // the tap is spent, and when it means to tap (frames before the follow-up
+  // lands; null: it lets it come; undefined: not decided yet).
+  stunParry = 0;
+  private stunTapped = false;
+  private breakAt: number | null | undefined = undefined;
   readonly log: DefenceLog[] = [];
   // Hands that never choose anything (the checks' still bodies); a blow still meets whatever is up.
   idle = false;
@@ -77,8 +92,9 @@ export class Defence {
   // Turning a blow back: a parry's window, or the first frames of a fresh guard.
   get parrying(): boolean {
     const s = this.state;
-    return (s.kind === 'parry' || (s.kind === 'up' && s.fresh)) && s.frame <= FIGHT.parryWindow;
+    return (s.kind === 'parry' || (s.kind === 'up' && s.fresh)) && s.frame <= this.window;
   }
+  get window(): number { return parryWindowOf(this.launched); }
   get evading(): boolean { return (this.dodge !== null && this.dodge <= FIGHT.dodgeIFrames) || this.grace > 0; }
   // The hands are the guard's or the dodge's: the body starts no blow.
   get busy(): boolean { return this.state.kind !== 'down' || this.dodge !== null || this.press !== null; }
@@ -89,6 +105,47 @@ export class Defence {
     this.state = { kind: 'down' };
     this.press = null;
     this.dodge = null;
+    this.launched = false;
+    this.stunParry = 0;
+  }
+
+  // A bare-hand blow put the body in hitstun (Enemy.comboHit): the next tap is fresh, and the window long.
+  struck(): void {
+    this.launched = true;
+    this.stunParry = 0;
+    this.stunTapped = false;
+    this.breakAt = undefined;
+  }
+
+  // One fixed frame in hitstun: a level that parries watches the player's
+  // next blow and, if a cancel started it or the body is in the air, taps
+  // to meet it once it has seen it for its reaction time. Returns the frames
+  // to add to the hitstun: the whiff lag, when a window runs out inside it.
+  private stunFrame(tick: number): number {
+    const sk = this.skill, e = this.e, w = this.window;
+    if (FIGHT.comboParry && sk.parries && !this.idle && !this.stunTapped) {
+      const t = this.game.fight.threatTo(e);
+      if (t && (t.cancelled || !e.grounded) && tick - t.since >= sk.react) {
+        this.breakAt ??= this.roll() < sk.sharp ? 1 + Math.floor(this.roll() * (w - 2)) - Math.floor(this.roll() * (sk.late + 1)) : null;
+        if (this.breakAt !== null && t.impact - tick + 1 <= this.breakAt) {
+          this.stunTapped = true;
+          this.stunParry = w;
+          this.note('tap');
+        }
+      }
+      return 0;
+    }
+    if (this.stunParry > 0 && --this.stunParry === 0) { this.note('whiff'); return FIGHT.parryWhiffLag; }
+    return 0;
+  }
+
+  // The hitstun ran out with a combo parry's window open: it carries on as
+  // an ordinary parry, its frames counted from the tap. This runs the frame
+  // after the stun's last, once this frame's guard has already stepped.
+  stunOver(): void {
+    if (this.stunParry <= 0) return;
+    this.state = { kind: 'parry', frame: this.window - this.stunParry + 2 };
+    this.stunParry = 0;
   }
 
   // Whether the body is free to answer: on its feet, not stunned, not in a
@@ -109,6 +166,8 @@ export class Defence {
     if (this.dodge !== null && ++this.dodge > FIGHT.dodgeIFrames + FIGHT.dodgeRecovery) this.dodge = null;
     const s = this.state;
     if (s.kind !== 'up' && s.kind !== 'blockstun' && this.meter > 0) this.meter = Math.max(0, this.meter - FIGHT.guardRegenPerFrame);
+    if (e.alive && e.state === 'hitstun') { if (e.hitstun > 0) e.hitstun += this.stunFrame(tick); }
+    else if (this.launched && e.grounded && s.kind !== 'parry' && !(s.kind === 'up' && s.fresh)) this.launched = false;
     if (!e.alive || e.state === 'hitstun' || e.state === 'reeling' || e.state === 'knocked' || e.state === 'stagger') {
       this.state = { kind: 'down' };
       this.press = null;
@@ -116,10 +175,10 @@ export class Defence {
     }
     switch (s.kind) {
       case 'blockstun':
-        if (--s.left <= 0) this.state = tick < this.holdUntil ? { kind: 'up', frame: FIGHT.parryWindow + 1, fresh: false } : { kind: 'down' };
+        if (--s.left <= 0) this.state = tick < this.holdUntil ? { kind: 'up', frame: this.window + 1, fresh: false } : { kind: 'down' };
         return;
       case 'parry':
-        if (++s.frame >= FIGHT.parryWindow + FIGHT.parryWhiffLag) { this.state = { kind: 'down' }; this.note('whiff'); }
+        if (++s.frame >= this.window + FIGHT.parryWhiffLag) { this.state = { kind: 'down' }; this.note('whiff'); }
         return;
       case 'up':
         s.frame++;
@@ -138,7 +197,7 @@ export class Defence {
       if (!this.able()) { this.press = null; return; }
       if (e.state === 'windup') e.takeBack();
       this.state = { kind: 'up', frame: 1, fresh: true };
-      this.holdUntil = p.tap ? tick + FIGHT.parryWindow + FIGHT.parryWhiffLag : p.until;
+      this.holdUntil = p.tap ? tick + this.window + FIGHT.parryWhiffLag : p.until;
       if (!p.tap) this.press = null;
       this.game.audio.play('cloth.turn', { at: e.center(), gain: 0.6 });
       return;
@@ -229,13 +288,21 @@ export class Defence {
 
   // A bare-hand blow of the player's reaches the body: the dodge lets it
   // pass; in front, a parry turns it back and a guard blocks it. Null: it lands.
-  take(damage: number, from: THREE.Vector3, at: THREE.Vector3, heavy: boolean): StrikeOutcome | null {
+  // `cancelled`: a cancel started the blow, so a combo parry can turn it back.
+  take(damage: number, from: THREE.Vector3, at: THREE.Vector3, heavy: boolean, cancelled = false): StrikeOutcome | null {
     if (this.evading) { this.note('evaded'); this.evaded(); return 'evaded'; }
     if (!this.front(from)) {
       if (this.up || this.state.kind === 'parry') this.state = { kind: 'down' };
       return null;
     }
-    if (this.parrying) { this.note('parried'); this.parried(from, at); return 'parried'; }
+    const e = this.e;
+    const combo = FIGHT.comboParry && e.state === 'hitstun' && this.stunParry > 0 && (cancelled || !e.grounded);
+    if (this.parrying || combo) {
+      this.note('parried');
+      if (combo) e.unstun();
+      this.parried(from, at);
+      return 'parried';
+    }
     if (this.up) {
       const broke = this.blocked(damage, from, at, heavy);
       this.note(broke ? 'broken' : 'blocked');
@@ -252,6 +319,7 @@ export class Defence {
     const g = this.game, e = this.e;
     this.state = { kind: 'down' };
     this.press = null;
+    this.stunParry = 0;
     this.grace = FIGHT.parryGraceFrames;
     this.counterLeft = FIGHT.parryCounterFrames;
     // An opening: it swings at once, unless the level lets it go.

@@ -34,7 +34,8 @@ export interface TechniqueKit {
   sfx: string;
   // `holdDrain`: the share of `max` a held Ability spends each second while
   // its key is down (0.12 when unset); 0 when the kit spends it itself.
-  resource: { name: string; max: number; regen: number; startsFull: boolean; free?: AbilityKind[]; holdDrain?: number };
+  // `start`: what it holds when the Technique is picked, if not full (0 when unset).
+  resource: { name: string; max: number; regen: number; startsFull: boolean; start?: number; free?: AbilityKind[]; holdDrain?: number };
   // The key the Technique strikes with; the other main key is its reserve.
   // The primary when unset (Electro strikes with the secondary).
   strikes?: 'primary' | 'secondary';

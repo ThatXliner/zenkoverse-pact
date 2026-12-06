@@ -125,7 +125,7 @@ export const LESSONS: Record<TechniqueId, Lesson> = {
   electro: { bareHands: false, steps: [
     {
       id: 'electro.static', title: 'Static', jp: '静電',
-      line: () => `You start with no Charge, and none comes back on its own. ${keyLabel('sprint')} on dry ground: running builds static.`,
+      line: () => `Charge leaks away, and nothing refills it. ${keyLabel('sprint')} on dry ground: running builds static.`,
       done: (r) => r.ev.has('static') && res(r) >= 20,
     },
     {

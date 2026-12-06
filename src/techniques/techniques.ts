@@ -116,7 +116,7 @@ export class Techniques {
 
   select(id: TechniqueId): void {
     this.def = KITS[id];
-    this.resource = this.def.resource.startsFull ? this.def.resource.max : 0;
+    this.resource = this.def.resource.startsFull ? this.def.resource.max : this.def.resource.start ?? 0;
     this.strain = 0;
     this.charge = 0;
     this.reset();

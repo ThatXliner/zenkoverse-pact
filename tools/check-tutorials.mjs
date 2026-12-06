@@ -34,6 +34,13 @@ async function walkTutorial(tech) {
   const stepId = () => G(() => window.game.game.tutorial.stepId);
   const dir = join(out, tech);
   mkdirSync(dir, { recursive: true });
+  // Every toast the tutorial raises, with the step it came up in.
+  await page.addInitScript(() => {
+    window.__toasts = [];
+    new MutationObserver((list) => {
+      for (const m of list) for (const n of m.addedNodes) if (n.nodeType === 1 && n.classList.contains('toast')) window.__toasts.push({ text: n.textContent, step: window.game?.game?.tutorial?.stepId ?? null });
+    }).observe(document, { childList: true, subtree: true });
+  });
 
   await page.goto(`${url}?debug`);
   await page.waitForFunction(() => window.game?.game?.ready, null, { timeout: 180000 });
@@ -238,6 +245,9 @@ async function walkTutorial(tech) {
   await page.screenshot({ path: join(dir, `${String(plan.length).padStart(2, '0')}-done.png`) });
   check(await page.waitForFunction(() => window.game.state() === 'explore', null, { timeout: 15000 }).then(() => true, () => false), `${tech}: the tutorial hands over to free play`);
   check(await G(() => window.game.game.encounters.enemies.filter((e) => e.def.ai === 'dummy').length) <= 3, `${tech}: the tutorial's own dummy is gone after it`);
+  // A cast the tutorial asks for works: it never runs into an empty resource.
+  const empty = (await G(() => window.__toasts)).filter((t) => /^Out of /.test(t.text));
+  check(empty.length === 0, `${tech}: no step runs out of its resource${empty.length ? ` (${empty.map((t) => `"${t.text}" at ${t.step}`).slice(0, 3).join(', ')})` : ''}`);
   errors.push(...(await G(() => window.game.errors)).map((e) => `window: ${e}`));
   check(errors.length === 0, `${tech}: no page errors${errors.length ? `: ${errors.slice(0, 3).join(' | ')}` : ''}`);
   await page.close();

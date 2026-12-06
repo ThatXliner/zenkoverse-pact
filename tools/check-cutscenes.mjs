@@ -118,7 +118,8 @@ if (!only || only === 'sp') {
     return { trace, log: (await view()).log.at(-1), before, after, frames: n };
   }
 
-  const MODES = { recoil: 'top', shift: 'third', rime: 'first', blink: 'top', echo: 'third', heat: 'first', tension: 'top', electro: 'third', friction: 'top', dark: 'third', fuel: 'third' };
+  // Every Technique with a Maximum Output (Friction has none).
+  const MODES = { recoil: 'top', shift: 'third', rime: 'first', blink: 'top', echo: 'third', heat: 'first', tension: 'top', electro: 'third', dark: 'third', fuel: 'third' };
   for (const [tech, mode] of Object.entries(MODES)) {
     const id = `max-${tech}`;
     const d = defs[id];

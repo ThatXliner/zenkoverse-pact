@@ -24,6 +24,7 @@
     "check:eyes": "node tools/check-eyes.mjs",
     "check:feel": "node tools/check-feel.mjs",
     "check:freeze": "node tools/check-freeze.mjs",
+    "check:mood": "node tools/check-mood.mjs",
     "check:friction": "node tools/check-friction.mjs",
     "check:fuel": "node tools/check-fuel.mjs",
     "check:heat": "node tools/check-heat.mjs",

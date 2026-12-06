@@ -46,6 +46,12 @@ import { guardUi, type GuardLog } from '../combat/guard';
 import { yardUi, type FrameCard } from '../combat/yard';
 import type { Enemy } from '../combat/enemies';
 
+export interface MoodView {
+  sun: number[]; sunColor: number[]; sunIntensity: number; sky: number[]; ground: number[];
+  fogColor: number[]; fogDensity: number; horizon: number[]; mid: number[]; zenith: number[];
+  stages: Record<string, number>;
+}
+
 export interface DebugApi {
   game: Game;
   // A spawn point by name (the compound's, the valley's, or any region's) or a point.
@@ -115,6 +121,8 @@ export interface DebugApi {
     audit(technique: TechniqueId, rounds: number): string[];
     offers(): { name: string; slot: string; tags: string[]; text: string; valid: boolean; errors: string[] }[];
   };
+  // The light drawn last frame (src/render/env.ts), colours linear, and each stage's share of it where the player stands now.
+  mood(): MoodView;
   stats(): { fps: number; drawCalls: number; triangles: number; props: number; enemies: number };
   // The regions as the world check reads them: which stand, which build and
   // their slowest slices, the streaming log, the milliseconds spent building
@@ -395,6 +403,14 @@ export function installDebug(game: Game): void {
             rules: { arc: FIGHT.guardArc, size: FIGHT.guardMeterSize, fill: FIGHT.guardFillPerBlockedDamage, regen: FIGHT.guardRegenPerFrame, breakFrames: FIGHT.guardBreakFrames, window: FIGHT.parryWindow, tap: FIGHT.parryTap, whiff: FIGHT.parryWhiffLag, stun: FIGHT.parryStunOnAttacker, punish: FIGHT.parryPunishDamage, punishKnock: FIGHT.parryPunishKnockback, counter: FIGHT.parryCounterFrames, iFrames: FIGHT.dodgeIFrames, dodgeRecovery: FIGHT.dodgeRecovery, dodgeCooldown: FIGHT.dodgeCooldown, buffer: FIGHT.bufferFrames },
           };
         })(),
+      };
+    },
+    mood() {
+      const m = game.env.mood;
+      return {
+        sun: m.sun.toArray(), sunColor: m.sunColor.toArray(), sunIntensity: m.sunIntensity, sky: m.sky.toArray(), ground: m.ground.toArray(),
+        fogColor: m.fogColor.toArray(), fogDensity: m.fogDensity, horizon: m.horizon.toArray(), mid: m.mid.toArray(), zenith: m.zenith.toArray(),
+        stages: Object.fromEntries(game.world.stagesAt(game.player.position).map((s) => [s.id, s.w])),
       };
     },
     stats() {

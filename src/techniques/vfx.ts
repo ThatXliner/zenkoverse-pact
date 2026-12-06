@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { seamMaterial } from './seamShader';
 import type { LightPool, PointSource } from '../render/lightPool';
 import { ensoTexture, strokeTexture } from '../render/brush';
 import { Mark, kiraTexture, type MarkShape } from './mark';
@@ -31,9 +32,20 @@ interface Current {
   color: THREE.Color; width: number; power: number; left: number; fade: number; next: number; light: PointSource;
 }
 // A seam in space (Dark Dimension): an almond of black with a rim of colour,
-// cut open from a slit, held, and pinched shut. It faces the camera unless
-// it is given a face of its own.
-interface Seam { root: THREE.Group; mats: THREE.MeshBasicMaterial[]; life: number; max: number; w: number; h: number; normal: THREE.Vector3 | null }
+// cut open from a slit, held, and pinched shut, leaving a crack that fades.
+// It faces the camera unless it is given a face of its own (seamShader.ts).
+interface Seam { root: THREE.Group; mat: THREE.ShaderMaterial; t: number; open: number; max: number; w: number; h: number; normal: THREE.Vector3 | null }
+// A thing drawn into a seam or pushed out of one: a stand-in of it, squeezed
+// across the seam's narrow axis. `wait` is the beat before it starts, while
+// the seam opens. Pushed out, the thing itself is shrunk to nothing until it
+// is through (not hidden: the cutaway sets what is visible every frame).
+// A splinter of the dark: it spirals into a seam that takes something, or is
+// thrown out of one that lets something go.
+interface Splinter { mesh: THREE.Mesh; center: THREE.Vector3; right: THREE.Vector3; up: THREE.Vector3; a: number; r: number; spin: number; depth: number; vel: THREE.Vector3; tumble: THREE.Vector3; t: number; max: number; out: boolean; size: number }
+interface Squeeze { root: THREE.Group; copy: THREE.Object3D; of: THREE.Object3D; size: THREE.Vector3; wait: number; life: number; max: number; out: boolean }
+
+// How long the crack a seam leaves takes to fade.
+const SCAR = 0.25;
 
 // The one owner of every effect's lifetime. It holds the pooled effects every
 // Technique and enemy shares (shock rings, debris, sparks, ice shards, smear
@@ -42,6 +54,7 @@ interface Seam { root: THREE.Group; mats: THREE.MeshBasicMaterial[]; life: numbe
 // world for a while (`until`: a frozen pond's floor, a slowed stride). All of
 // it runs on game time, so it waits out a pause and a hit-stop, and `clear`
 // ends all of it at once when a run, a Technique or a scene ends.
+
 export class Vfx {
   private particles: Particle[] = [];
   private rings: Ring[] = [];
@@ -53,7 +66,7 @@ export class Vfx {
   private arcs: Arc[] = [];
   private currents = new Map<THREE.Object3D, Current>();
   private seams: Seam[] = [];
-  private seamGeo = almond();
+  private seamGeo = new THREE.PlaneGeometry(2, 2);
   private markGeo = new THREE.PlaneGeometry(1, 1);
   private flameGeo = new THREE.ConeGeometry(0.16, 0.7, 5).translate(0, 0.35, 0);
   // Steam is drawn as a manga panel draws it: solid puffs the brush inks round,
@@ -80,6 +93,12 @@ export class Vfx {
   readonly spikes: { mesh: THREE.Mesh; life: number; floor: number }[] = [];
   private timers: Timer[] = [];
   private held: Held[] = [];
+  private squeezes: Squeeze[] = [];
+  private shards: Splinter[] = [];
+  // A flat sliver, point forward (+z), that flashes as it turns.
+  private splinterGeo = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0.2, -0.055, 0, -0.08, 0.05, 0.012, -0.1], 3));
+  private splinterInk = new THREE.MeshBasicMaterial({ color: 0x0b0814, side: THREE.DoubleSide });
+  private splinterLit = new Map<number, THREE.MeshBasicMaterial>();
 
   constructor(private scene: THREE.Scene, private lights: LightPool) {}
 
@@ -93,7 +112,7 @@ export class Vfx {
 
   // How many effects are alive, for the checks that prove a restart leaves none.
   get live(): number {
-    return this.particles.length + this.rings.length + this.trails.length + this.flashes.length + this.patches.length + this.spikes.length + this.timers.length + this.held.length + this.marks.length + this.glints.length + this.arcs.length + this.seams.length + this.currents.size;
+    return this.particles.length + this.rings.length + this.trails.length + this.flashes.length + this.patches.length + this.spikes.length + this.timers.length + this.held.length + this.marks.length + this.glints.length + this.arcs.length + this.seams.length + this.squeezes.length + this.shards.length + this.currents.size;
   }
 
   // Ends every effect now: a new run, a new Technique, or leaving a scene
@@ -111,37 +130,136 @@ export class Vfx {
     for (const g of this.glints.splice(0)) { this.scene.remove(g.sprite); g.sprite.material.dispose(); }
     for (const a of this.arcs.splice(0)) this.dropArc(a);
     for (const s of this.seams.splice(0)) this.dropSeam(s);
+    for (const q of this.squeezes.splice(0)) this.dropSqueeze(q);
+    for (const p of this.shards.splice(0)) this.scene.remove(p.mesh);
     for (const c of this.currents.values()) this.dropCurrent(c);
     this.currents.clear();
   }
 
-  private dropSeam(s: Seam): void { this.scene.remove(s.root); for (const m of s.mats) m.dispose(); }
+  // Splinters of the dark round a seam at `center`, `radius` metres out: drawn
+  // in on a tightening spiral (`out` false) or thrown out (`out` true). Most
+  // are ink; one in four catches the colour, lit.
+  splinters(center: THREE.Vector3, count: number, radius: number, color: number, out: boolean, life = 0.32): void {
+    const cam = this.viewer?.camera;
+    const right = new THREE.Vector3(1, 0, 0), up = new THREE.Vector3(0, 1, 0), fwd = new THREE.Vector3(0, 0, 1);
+    if (cam) { right.applyQuaternion(cam.quaternion); up.applyQuaternion(cam.quaternion); fwd.applyQuaternion(cam.quaternion); }
+    let lit = this.splinterLit.get(color);
+    if (!lit) { lit = new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(1.8), toneMapped: false, side: THREE.DoubleSide }); this.splinterLit.set(color, lit); }
+    for (let i = 0; i < count; i++) {
+      const mesh = new THREE.Mesh(this.splinterGeo, i % 4 === 0 ? lit : this.splinterInk);
+      const a = (i / count) * Math.PI * 2 + Math.random() * 0.6;
+      const size = 0.6 + Math.random() * 0.9;
+      const dir = right.clone().multiplyScalar(Math.cos(a)).addScaledVector(up, Math.sin(a)).addScaledVector(fwd, (Math.random() - 0.5) * 0.8).normalize();
+      const sp: Splinter = {
+        mesh, center: center.clone(), right, up, a, r: radius * (0.75 + Math.random() * 0.6), spin: (out ? -1 : 1) * (5 + Math.random() * 4), depth: (Math.random() - 0.5) * radius * 0.6,
+        vel: dir.multiplyScalar(radius * (5 + Math.random() * 5)), tumble: new THREE.Vector3(Math.random() * 14, Math.random() * 14, Math.random() * 14),
+        t: out ? 0 : -Math.random() * 0.06, max: life * (0.75 + Math.random() * 0.5), out, size,
+      };
+      if (out) mesh.position.copy(center).addScaledVector(dir.clone().normalize(), 0.1);
+      this.scene.add(mesh);
+      this.placeSplinter(sp, 0);
+      this.shards.push(sp);
+    }
+  }
 
-  // A seam cut in space, `width` by `height` metres at its widest: the rim
-  // in `color`, the inside black. It opens from a slit in the first fifth of
-  // its life and pinches shut in the last quarter.
-  seam(center: THREE.Vector3, width: number, height: number, color: number, life = 0.5, normal?: THREE.Vector3): void {
+  private placeSplinter(p: Splinter, dt: number): void {
+    const u = THREE.MathUtils.clamp(p.t / p.max, 0, 1);
+    if (p.out) {
+      p.vel.multiplyScalar(Math.exp(-5 * dt));
+      p.mesh.position.addScaledVector(p.vel, dt);
+      p.mesh.rotation.x += p.tumble.x * dt; p.mesh.rotation.y += p.tumble.y * dt; p.mesh.rotation.z += p.tumble.z * dt;
+      p.mesh.scale.setScalar(p.size * (u < 0.15 ? u / 0.15 : 1 - Math.pow((u - 0.15) / 0.85, 2)));
+      return;
+    }
+    // In: the spiral tightens faster and faster, and the splinter points where it goes.
+    const r = p.r * (1 - u * u);
+    const a = p.a + p.spin * u * u * 0.6;
+    const at = p.center.clone().addScaledVector(p.right, Math.cos(a) * r).addScaledVector(p.up, Math.sin(a) * r * 1.4);
+    at.addScaledVector(p.right.clone().cross(p.up), p.depth * (1 - u));
+    p.mesh.position.copy(at);
+    p.mesh.lookAt(p.center);
+    p.mesh.scale.set(p.size * (1 - u * 0.6), p.size * (1 - u * 0.6), p.size * (0.6 + u * 1.4));
+    p.mesh.visible = p.t >= 0;
+  }
+
+  private dropSqueeze(q: Squeeze): void { this.scene.remove(q.root); if (q.out) q.of.scale.copy(q.size); }
+
+  // `thing` is drawn into a seam at `center` (`out` false: it has just left
+  // the world, and a stand-in of it is pulled through and gone), or pushed
+  // out of one (`out` true: it is hidden while a stand-in comes through the
+  // slit and spreads to its full width). The squeeze runs across the seam's
+  // narrow axis, the way the seam faces the camera.
+  squeeze(thing: THREE.Object3D, center: THREE.Vector3, out: boolean, life = 0.14, wait = 0.04): void {
     const root = new THREE.Group();
     root.position.copy(center);
-    const mats = ([[color, 1.22, 0.95, 21], [0x17110c, 1, 1, 22], [0x000000, 0.8, 1, 23]] as const).map(([c, k, peak, order]) => {
-      const mat = new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: peak, side: THREE.DoubleSide, depthWrite: false, toneMapped: false });
-      const m = new THREE.Mesh(this.seamGeo, mat);
-      m.scale.set(k, k, 1);
-      m.position.z = (order - 21) * 0.004;
-      m.renderOrder = order;
-      root.add(m);
-      return mat;
-    });
+    if (this.viewer) root.quaternion.copy(this.viewer.camera.quaternion);
+    root.updateMatrixWorld(true);
+    thing.updateMatrixWorld(true);
+    const copy = thing.clone(true);
+    copy.visible = true;
+    const size = thing.scale.clone();
+    // The thing's own place, as seen from the seam.
+    this.seen(root, thing, copy, size);
+    root.add(copy);
     this.scene.add(root);
-    const s: Seam = { root, mats, life, max: life, w: width, h: height, normal: normal ? normal.clone().normalize() : null };
-    this.placeSeam(s, 0);
+    if (out) thing.scale.setScalar(1e-4);
+    const q: Squeeze = { root, copy, of: thing, size, wait, life, max: life, out };
+    this.placeSqueeze(q);
+    this.squeezes.push(q);
+  }
+
+  // Puts `copy` where `thing` is, in the frame of `root` before its squeeze.
+  private seen(root: THREE.Group, thing: THREE.Object3D, copy: THREE.Object3D, size: THREE.Vector3): void {
+    new THREE.Matrix4().compose(root.position, root.quaternion, new THREE.Vector3(1, 1, 1)).invert().multiply(thing.matrixWorld).decompose(copy.position, copy.quaternion, copy.scale);
+    copy.scale.copy(size);
+  }
+
+  private placeSqueeze(q: Squeeze): void {
+    const u = THREE.MathUtils.clamp(1 - q.life / q.max, 0, 1);
+    // In: it holds, then goes faster and faster. Out: it comes fast and settles.
+    const w = q.out ? 1 - Math.pow(1 - u, 3) : 1 - u * u * u;
+    q.root.scale.set(Math.max(0.02, w), q.out ? 1 + (1 - w) * 0.12 : 1 + (1 - w) * 0.15, 1);
+    q.root.visible = !q.out || q.wait <= 0;
+  }
+
+  private dropSeam(s: Seam): void { this.scene.remove(s.root); s.mat.dispose(); }
+
+  // A seam cut in space, `width` by `height` metres at its widest. It is cut
+  // as a line, parts, holds, and snaps shut at `life`; the crack it leaves
+  // fades over a quarter second more. `flow` 1: the space inside draws in
+  // (something taken); -1: it pours out (something let out).
+  seam(center: THREE.Vector3, width: number, height: number, color: number, life = 0.5, normal?: THREE.Vector3, flow = 1): void {
+    const root = new THREE.Group();
+    root.position.copy(center);
+    const mat = seamMaterial(color);
+    mat.uniforms.uFlow!.value = flow;
+    mat.uniforms.uLift!.value = Math.min(0.6, width * 0.3 + 0.1);
+    const m = new THREE.Mesh(this.seamGeo, mat);
+    m.renderOrder = 22;
+    m.frustumCulled = false;
+    root.add(m);
+    this.scene.add(root);
+    const s: Seam = { root, mat, t: 0, open: life, max: life + SCAR, w: width, h: height, normal: normal ? normal.clone().normalize() : null };
+    this.placeSeam(s);
     this.seams.push(s);
   }
 
-  private placeSeam(s: Seam, u: number): void {
-    const open = u < 0.2 ? 1 - Math.pow(1 - u / 0.2, 3) : u > 0.75 ? Math.pow((1 - u) / 0.25, 1.5) : 1;
-    // Cut as a line first: the length leads, the width follows.
-    s.root.scale.set(Math.max(0.01, s.h * Math.min(1, open * 1.6)), Math.max(0.01, s.w * open), 1);
+  private placeSeam(s: Seam): void {
+    // Cut as a line first: the length is drawn in the first tenth, then the
+    // sides part. It holds, and snaps shut in the last sixth, the width first.
+    const u = Math.min(1, s.t / s.open);
+    const length = u < 0.1 ? 1 - Math.pow(1 - u / 0.1, 2) : u > 0.92 ? Math.max(0, (1 - u) / 0.08) : 1;
+    const open = u < 0.08 ? 0 : u < 0.26 ? 1 - Math.pow(1 - (u - 0.08) / 0.18, 3) : u > 0.84 ? Math.pow(Math.max(0, (0.92 - u) / 0.08), 2) : 1;
+    // Room on the quad for the cracks past the tips and the spikes off the sides.
+    const hx = s.h * 0.5 * 1.45 + 0.1, hy = Math.max(s.w * 0.5 + 0.35, s.h * 0.2);
+    s.root.scale.set(hx, hy, 1);
+    const U = s.mat.uniforms;
+    (U.uHalf!.value as THREE.Vector2).set(hx, hy);
+    U.uLen!.value = s.h * 0.5 * length;
+    U.uWide!.value = s.w * 0.5 * open;
+    U.uTime!.value = s.t;
+    // The crack it leaves: drawn as it shuts, gone a quarter second later.
+    U.uScar!.value = s.t < s.open * 0.9 ? 0 : Math.max(0, 1 - (s.t - s.open) / SCAR);
     if (s.normal) s.root.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), s.normal);
     else if (this.viewer) s.root.quaternion.copy(this.viewer.camera.quaternion);
     // Upright: the length of the seam runs up and down the frame.
@@ -587,13 +705,27 @@ export class Vfx {
       if ((a.next -= dt) <= 0) { a.next = 0.045; this.redrawArc(a); }
     }
     for (const [owner, c] of this.currents) if (!this.tickCurrent(c, dt)) { this.dropCurrent(c); this.currents.delete(owner); }
+    for (let i = this.squeezes.length - 1; i >= 0; i--) {
+      const q = this.squeezes[i]!;
+      if (q.wait > 0) { q.wait -= dt; this.placeSqueeze(q); continue; }
+      q.life -= dt;
+      if (q.life <= 0) { this.dropSqueeze(q); this.squeezes.splice(i, 1); continue; }
+      // Pushed out, the stand-in follows the thing as it starts to move.
+      if (q.out) { q.of.updateMatrixWorld(true); this.seen(q.root, q.of, q.copy, q.size); }
+      this.placeSqueeze(q);
+    }
+    for (let i = this.shards.length - 1; i >= 0; i--) {
+      const p = this.shards[i]!;
+      p.t += dt;
+      if (p.t >= p.max) { this.scene.remove(p.mesh); this.shards.splice(i, 1); continue; }
+      this.placeSplinter(p, dt);
+    }
     for (let i = this.seams.length - 1; i >= 0; i--) {
       const s = this.seams[i]!;
-      s.life -= dt;
-      if (s.life <= 0) { this.dropSeam(s); this.seams.splice(i, 1); continue; }
-      this.placeSeam(s, 1 - s.life / s.max);
-      const fade = this.nearFade(s.root.position);
-      s.mats.forEach((m, k) => { m.opacity = (k === 0 ? 0.95 : 1) * fade; });
+      s.t += dt;
+      if (s.t >= s.max) { this.dropSeam(s); this.seams.splice(i, 1); continue; }
+      this.placeSeam(s);
+      s.mat.uniforms.uFade!.value = this.nearFade(s.root.position);
     }
     for (let i = this.spikes.length - 1; i >= 0; i--) {
       const s = this.spikes[i]!;
@@ -628,13 +760,6 @@ const MAX_ARCS = 180;
 interface BoltPath { pts: THREE.Vector3[]; w: number; flat?: boolean }
 
 // A unit almond (vesica), long along x: the shape of a seam cut in space.
-function almond(): THREE.BufferGeometry {
-  const shape = new THREE.Shape();
-  const n = 18;
-  for (let i = 0; i <= n; i++) { const t = (i / n) * Math.PI; shape[i === 0 ? 'moveTo' : 'lineTo'](-Math.cos(t) * 0.5, Math.sin(t) * 0.5 * Math.pow(Math.sin(t), 0.35)); }
-  for (let i = 1; i < n; i++) { const t = Math.PI - (i / n) * Math.PI; shape.lineTo(-Math.cos(t) * 0.5, -Math.sin(t) * 0.5 * Math.pow(Math.sin(t), 0.35)); }
-  return new THREE.ShapeGeometry(shape);
-}
 
 // The paths of one bolt: the main line from `a` to `b`, kinked at random
 // points off the straight line, and `forks` branches off it that die out,

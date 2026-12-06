@@ -57,6 +57,8 @@ const census = () => api((g) => { const P = g.game.props; return { world: P.inst
 
 await page.goto(`${url}?debug`);
 await page.waitForFunction(() => window.game?.game?.ready, null, { timeout: 180000 });
+// The loading page fades on real time and takes the clicks until it is gone.
+await page.waitForFunction(() => !document.querySelector('.title.boot'), null, { timeout: 20000 });
 await api((g) => { g.loop(false); localStorage.removeItem('zenko.drills.v1'); g.game.drills.progress = {}; g.game.mastery.reset(); });
 
 // A fresh run with Dark Dimension in hand, at `at`, in `camera`, facing `yaw`.

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Game } from '../app/game';
 import type { TutorialStepId } from '../app/state';
 import { techUi } from '../techniques/techniques';
+import { hasMax } from '../techniques/kit';
 import { keyLabel, keysLabel, type Action } from '../app/keymap';
 import { KEY_SLOTS, type KeySlot } from '../pacts/slots';
 import { STAND } from '../drills/fieldReading';
@@ -102,6 +103,7 @@ export const CLOSING: Step[] = [
   },
   {
     id: 'max', title: 'Maximum Output', jp: '全力',
+    when: (g) => hasMax(g.techniques.def),
     line: () => `The ring is full. ${keyLabel('max')} unleashes everything at once.`,
     done: (r) => r.ev.has('max'),
     enter: (r) => { r.game.techniques.charge = 1; },

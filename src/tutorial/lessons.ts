@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import type { TechniqueId } from '../pacts/schema';
 import { keyLabel, keyPhrase, type Action } from '../app/keymap';
 import { DUMMY_SPOT } from './stage';
@@ -157,8 +158,15 @@ export const LESSONS: Record<TechniqueId, Lesson> = {
     },
     {
       id: 'friction.slip', title: 'Slip', jp: '滑',
-      line: () => `Running, ${keyPhrase('secondary')}. ${named('secondary')} lets go of the ground: no brakes.`,
+      line: () => `Running, hold ${keyLabel('secondary')}. ${named('secondary')} lets go of the ground: you slide on your speed, with no brakes. Let go and the soles catch.`,
       done: (r) => r.ev.has('secondary'),
+    },
+    {
+      id: 'friction.climb', title: 'Climb', jp: '登', at: new THREE.Vector3(-21.6, 0, 6),
+      line: (r) => r.ev.has('climbed')
+        ? `${key('jump')} kicks off the wall.`
+        : 'Run at the wall and keep going. The soles catch; the faster you meet it, the higher you run.',
+      done: (r) => r.ev.has('climbed') && (r.ev.has('kicked') || r.game.player.grounded),
     },
   ] },
 

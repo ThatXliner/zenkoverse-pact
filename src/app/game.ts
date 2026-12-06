@@ -541,7 +541,8 @@ export class Game {
         const to = this.sight.copy(player).setY(player.y + up).sub(cam.position);
         const len = to.length();
         this.raycaster.set(cam.position, to.normalize());
-        this.raycaster.far = len - 0.5;
+        // Up a wall, the cap or eave right over the head hides it too.
+        this.raycaster.far = len - (this.avatar.wall ? 0.1 : 0.5);
         for (const h of this.raycaster.intersectObjects(occluders, false)) { const m = h.object as THREE.Mesh; blocked.add(m); if (m.userData.cutaway) roofs.add(m.userData.cutaway as string); }
       }
       if (roofs.size) for (const m of occluders) if (roofs.has(m.userData.cutaway as string)) blocked.add(m);

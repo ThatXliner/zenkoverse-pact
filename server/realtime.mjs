@@ -46,7 +46,7 @@ const HEAT_PROPS = 64;
 const HEAT_BODIES = 8;
 const LINES_EVERY_MS = 100;
 const MAX_LINES = 32;
-const STATE_FLAGS = 1 | 2;
+const STATE_FLAGS = 1 | 2 | 4 | 8 | 16 | 32 | 64;
 const LINE_FLAGS = 1;
 
 const cleanRoom = (s) => (String(s ?? '').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 24) || rules.defaultRoom);

@@ -86,7 +86,7 @@ export function Controls() {
             {groups.map((g) => (
               <section key={g}>
                 <h3>{GROUPS[g]}</h3>
-                {ACTIONS.filter((a) => a.group === g).map((a) => {
+                {ACTIONS.filter((a) => a.group === g && (a.id !== 'max' || !slots.max.empty)).map((a) => {
                   const slot = a.group === 'ability' ? slots[a.id as KeySlot] : null;
                   return (
                     <div key={a.id} class="krow" data-action={a.id}>

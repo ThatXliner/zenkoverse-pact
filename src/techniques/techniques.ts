@@ -4,9 +4,9 @@ import type { Game } from '../app/game';
 import { toast } from '../app/game';
 import { worldRuns } from '../app/state';
 import { keyLabel } from '../app/keymap';
-import type { TechniqueKit, AbilityContext, CastResult, TechniqueId } from './kit';
+import { hasMax, type TechniqueKit, type AbilityContext, type CastResult, type TechniqueId } from './kit';
 import type { Pact, TriggerValue } from '../pacts/schema';
-import { KEY_SLOTS, KIND_DEFS, kindOn, slotDef, type AbilityKind, type AbilitySlot, type KeySlot } from '../pacts/slots';
+import { KEY_SLOTS, KIND_DEFS, kindOn, type AbilityKind, type AbilitySlot, type KeySlot } from '../pacts/slots';
 import { restriction, wagerOf } from '../pacts/schema';
 import { callWords } from '../pacts/wager';
 import { triggerWords } from '../pacts/readback';
@@ -107,9 +107,9 @@ export class Techniques {
     this.wagers = new Wagers(game);
     this.declarations = new Declarations(game);
     for (const k of Object.values(KITS)) {
-      game.book.registerCatalogue(k.id, k.catalogue);
+      game.book.registerCatalogue(k.id, k.catalogue, Object.keys(k.shapes));
       if (k.drill) game.drills.register(k.drill);
-      game.cutscenes.register(k.cutscene.id, () => { if (game.techniqueId !== k.id) game.setTechnique(k.id); this.charge = 1; this.beginMax(); });
+      if (hasMax(k)) game.cutscenes.register(k.cutscene.id, () => { if (game.techniqueId !== k.id) game.setTechnique(k.id); this.charge = 1; this.beginMax(); });
     }
     effect(() => this.refreshSlots());
   }
@@ -174,9 +174,9 @@ export class Techniques {
       if (p) {
         const shape = this.def.shapes[p.grant.shape];
         const w = wagerOf(p);
-        return { name: p.name, what: shape?.short ?? '', kind: kindOn(s, shape?.kinds), raw: false, preview: p === preview, empty: false, wager: w ? callWords(w) : null };
+        return { name: p.name, what: shape?.short ?? '', kind: this.kindAt(s, shape?.kinds), raw: false, preview: p === preview, empty: false, wager: w ? callWords(w) : null };
       }
-      const raw = slotDef(s).raw;
+      const raw = this.kindAt(s, undefined);
       const out = held?.name;
       return raw ? { name: `Raw ${this.def.primitive.name}`, what: this.def.primitive.short, kind: raw, raw: true, preview: false, empty: false, wager: null, dark: out } : out ? { ...EMPTY_LABEL, dark: out } : EMPTY_LABEL;
     });
@@ -223,10 +223,16 @@ export class Techniques {
     return entry?.[0] ?? Object.keys(this.def.shapes)[0]!;
   }
 
-  // How the Pact or raw Technique on `slot` is cast; null on an empty extra slot.
+  // How the Pact or raw Technique on `slot` is cast; null on an empty extra
+  // slot, and on Maximum Output's for a Technique that has none.
   kindOf(slot: KeySlot): AbilityKind | null {
     const pact = this.pactFor(slot);
-    return kindOn(slot, pact ? this.def.shapes[pact.grant.shape]?.kinds : undefined);
+    return this.kindAt(slot, pact ? this.def.shapes[pact.grant.shape]?.kinds : undefined);
+  }
+
+  private kindAt(slot: KeySlot, kinds: readonly AbilityKind[] | undefined): AbilityKind | null {
+    const kind = kindOn(slot, kinds);
+    return kind === 'max' && !hasMax(this.def) ? null : kind;
   }
 
   triggerMet(pact: Pact | null): { ok: boolean; why?: string } {
@@ -267,7 +273,7 @@ export class Techniques {
     if (this.sealed > 0) { toast('Your Technique is sealed', 'bad'); return false; }
     if (this.cooldown[slot] > 0 && !force) return false;
     const pact = this.pactFor(slot);
-    const kind = kindOn(slot, pact ? this.def.shapes[pact.grant.shape]?.kinds : undefined);
+    const kind = this.kindOf(slot);
     if (!kind) return false;
     if (kind === 'max' && this.charge < (g.combat.flags.overextension ? 0.5 : 1) && !force) { toast('Maximum Output is not ready', 'bad'); return false; }
     const refusal = this.refuses(pact);
@@ -322,14 +328,14 @@ export class Techniques {
     const cut = kind === 'max' && g.cutscenes.active;
     if (!cut) this.perform(gesture, speed);
     this.cast_ = { slot, ctx, t: 0, impactAt: gesture.impactAt / speed, duration: gesture.duration / speed, fired: false, held, atLeast: this.def.shapes[shape]?.held ?? 0 };
-    if (!cut) g.audio.play(this.def.audio[shape] ?? this.def.audio[kind], { pitch: variant === 'none' ? 1.15 : 1 });
-    this.cooldown[slot] = KIND_DEFS[kind].cooldown;
+    if (!cut) g.audio.play(this.def.audio[shape] ?? this.def.audio[kind] ?? this.def.audio.primary, { pitch: variant === 'none' ? 1.15 : 1 });
+    this.cooldown[slot] = this.def.shapes[shape]?.cooldown ?? KIND_DEFS[kind].cooldown;
     if (kind === 'max') this.charge = 0;
     ctx.wagered = this.wagers.declare(pact, ctx);
     // A Maximum Output's cutscene letters its own title.
     const shout = kind !== 'max' && this.declarations.cast(pact, ctx.wagered);
     // The others play the gesture by its key: the shape's own, else the kind's.
-    g.net?.cast(kind !== 'max' && this.def.gestures[shape] ? shape : kind, kind === 'max' ? this.def.cutscene.title.en : pact?.name ?? `Raw ${this.def.primitive.name}`, variant, speed, shout);
+    g.net?.cast(kind !== 'max' && this.def.gestures[shape] ? shape : kind, kind === 'max' ? this.def.cutscene?.title.en ?? '' : pact?.name ?? `Raw ${this.def.primitive.name}`, variant, speed, shout);
     g.book.observe('movingWhileCasting', g.player.planarSpeed.value > 0.5 ? 1 : 0);
     g.book.observe('airborneFraction', g.player.grounded ? 0 : 1);
     g.book.observe('auraReliance', g.aura.open ? 1 : 0);
@@ -415,7 +421,7 @@ export class Techniques {
     this.sealed = Math.max(0, this.sealed - live);
     this.struckRecently = Math.max(0, this.struckRecently - dt);
     const regen = this.def.resource.regen * (1 + g.mastery.get(this.def.id, 'efficiency') * 0.5);
-    if (!this.cast_?.held) this.resource = Math.min(this.def.resource.max, this.resource + regen * dt);
+    if (!this.cast_?.held && (this.def.effects.refills?.(g) ?? true)) this.resource = Math.min(this.def.resource.max, this.resource + regen * dt);
     this.strain = Math.max(0, this.strain - dt * 0.03 * (1 + g.mastery.get(this.def.id, 'tolerance')));
     this.def.effects.passive?.(g, dt);
     this.wagers.update(dt);
@@ -513,7 +519,7 @@ export class Techniques {
   // beat, and the kit's effect fires on that beat, aimed at the target.
   beginMax(): boolean {
     const g = this.game, def = this.def.cutscene;
-    if (g.cutscenes.active) return false;
+    if (!def || g.cutscenes.active) return false;
     const me = g.player.position;
     const target = g.targets()
       .filter((e) => e.alive && e.position.distanceTo(me) < def.reach && !g.aura.clash.involves(e))

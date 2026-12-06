@@ -41,6 +41,8 @@ const LEG_BONES = ['thigh', 'calf', 'foot'].flatMap((b) => [`${b}_l`, `${b}_r`])
 // Bones the procedural layers turn or move on top of the clips.
 const LAYERED = ['pelvis', ...SPINE, 'neck_01', 'Head', ...LEG_BONES, 'clavicle_l', 'clavicle_r', 'upperarm_l', 'upperarm_r', 'lowerarm_l', 'lowerarm_r'];
 const GAIT: Locomotion[] = ['walk', 'run', 'sprint'];
+const hold = (pose: 'wallPress' | 'palmPress' | 'seize' | 'slamUp'): Gesture => ({ duration: 0.2, impactAt: 0.15, hold: true, keys: [{ t: 0, right: pose, left: pose }, { t: 0.15, right: pose, left: pose }] });
+const HOLDS = { cling: hold('wallPress'), pin: hold('palmPress'), press: hold('seize'), hang: hold('slamUp') };
 const UP = new THREE.Vector3(0, 1, 0);
 const MODEL_BASE = new THREE.Quaternion().setFromAxisAngle(UP, Math.PI);
 // Weight, all in one place. Lean is radians of the whole body about its
@@ -119,6 +121,16 @@ export class Avatar {
   // Riding slick footing (Friction): the body crouches low and the feet
   // travel with it instead of striding.
   glide = false;
+  // On a wall (Friction), facing it: `run` while the feet carry the body up
+  // or along the face, leaning back off it with the soles on it; otherwise
+  // clinging close, legs drawn up. Null off a wall.
+  wall: { run: boolean } | null = null;
+  // What the arms hold onto (Friction): a body pinned to the floor or pressed
+  // to a wall, or a ceiling overhead.
+  hands: 'pin' | 'press' | 'hang' | null = null;
+  private wallTilt = 0;
+  private wallIn = 0;
+  private holding: Gesture | null = null;
   private weights: Partial<Record<Locomotion, number>> = { idle: 1 };
   private clipSpeed: Record<string, number>;
   readonly bones = new Map<string, THREE.Bone>();
@@ -308,7 +320,8 @@ export class Avatar {
     const stepDown = this.airHeight <= STEP_DOWN * this.height / 1.78;
     const footed = grounded || (stepDown && velocity.y <= 0) || (this.airT < GROUND_GRACE && velocity.y < 1);
     const targets: Partial<Record<Locomotion, number>> = {};
-    if (!footed) targets.air = 1;
+    if (this.wall) targets[this.wall.run ? 'sprint' : 'air'] = 1;
+    else if (!footed) targets.air = 1;
     else if (this.glide) targets.glide = 1;
     else if (speed < 0.12) targets.idle = 1;
     else {
@@ -340,6 +353,7 @@ export class Avatar {
     const minStride = walk ? 0.3 * (this.clipSpeed[walk.name] ?? 1) * walk.duration : 0.3;
     this.trackGrade(velocity, commanded, footed, dt);
     this.phaseRate = footed ? Math.min(MAX_CADENCE, speed / Math.max(stride * this.strideScale, minStride)) * (backing ? -1 : 1) : 0;
+    if (this.wall?.run) this.phaseRate = MAX_CADENCE;
     // Off-axis travel turns the hips so the legs run along it, forward or
     // backward, while the spine twists back so the chest keeps the facing.
     const legs = backing ? Math.atan2(-Math.sin(travel), -Math.cos(travel)) : travel;
@@ -598,6 +612,11 @@ export class Avatar {
 
     // The whole body tips about its feet: forward into a start, back out of a stop, in toward a turn.
     this.model.quaternion.premultiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-lean, 0, bank)));
+    // On a wall the feet go to the face: in against it, and tipped back off it while they run.
+    this.wallTilt += ((this.wall?.run ? 0.62 : 0) - this.wallTilt) * (1 - Math.exp(-10 * dt));
+    this.wallIn += ((this.wall?.run ? 1 : 0) - this.wallIn) * (1 - Math.exp(-14 * dt));
+    if (this.wallTilt > 1e-3) this.model.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), this.wallTilt));
+    this.model.position.z = -0.2 * this.wallIn;
     this.model.updateMatrixWorld(true);
     // A blow rocks the chest away from it and shoves the hips after it; a landing sinks the hips and folds the chest over them.
     const rock = right.clone().multiplyScalar(rx).addScaledVector(fwd, -rz);
@@ -621,6 +640,7 @@ export class Avatar {
   }
 
   update(dt: number): void {
+    this.holdOn();
     // The mixer only writes a bone whose blended value changed since its last
     // write, so a bone held still by its clips (spine_01 in every locomotion
     // clip) would keep last frame's turn and gain another each frame. Hand the
@@ -662,6 +682,17 @@ export class Avatar {
     const f = this.flashT * 0.8, h = Math.min(1, this.heat);
     for (const m of this.materials) m.emissive.setRGB(f + h * 0.62, f + h * 0.1, f + h * 0.02);
     this.suit.emissive.copy(this.suitGlow).lerp(WHITE, this.flashT);
+  }
+
+  // The arms keep to what the body holds while nothing else plays on them:
+  // flat on a wall, pressing a body down, reaching up to a ceiling.
+  private holdOn(): void {
+    const want = this.wall && !this.wall.run ? HOLDS.cling : this.hands ? HOLDS[this.hands] : null;
+    if (want !== this.holding) {
+      if (this.holding) this.release(this.holding);
+      this.holding = want;
+    }
+    if (want && !this.gesture.playing) this.perform(want);
   }
 
   // Turns a bone about a world-space axis on top of its animated pose.

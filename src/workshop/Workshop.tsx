@@ -9,6 +9,7 @@ import { keyLabel } from '../app/keymap';
 import { readback, readbackSegments, slotWords, riskCost, triggerWords, wagerRisks, type Focus as ReadbackFocus } from '../pacts/readback';
 import { lineFor, type ResolveEstimate } from '../pacts/resolve';
 import { KITS } from '../techniques/techniques';
+import { hasMax } from '../techniques/kit';
 import { tutorialUi } from '../tutorial/tutorial';
 import { TermPicker, PARAM_WORDS, PARAM_COLOR, Worth } from './pickers';
 import { DECLARATIONS, REWARDS, FORFEITS, DECLARE, REWARD, FORFEIT, MAX_PARTS, NEW_WAGER, rewardFits, stakeOf, wagerTag, callWords, settingOf, paysShort, type WagerTerms, type WagerContext, type Stake } from '../pacts/wager';
@@ -145,7 +146,7 @@ export function Workshop({ game }: { game: Game }) {
                     <div class="ws-panel" key={focusKey}>
                       {focus.kind === 'key' && <>
                         <PanelHead title="Key" hint={isDraft ? 'which button fires it' : 'move it to another key'} />
-                        <div class="opts tiles four slots">{SLOTS.filter((s) => s !== 'passive' || isDraft).map((s) => {
+                        <div class="opts tiles four slots">{SLOTS.filter((s) => (s !== 'passive' || isDraft) && (s !== 'max' || hasMax(kit))).map((s) => {
                           const h = holder(book, kit, s);
                           const fits = s === 'passive' || slotAccepts(s, kindsOf(pact));
                           const here = pact.slot === s;

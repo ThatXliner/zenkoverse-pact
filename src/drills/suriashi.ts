@@ -90,7 +90,7 @@ export const suriashi: DrillDef = {
     const r = (tier as Tier).rules ?? TIERS[0]!.rules;
     return [
       'A mark is chalked on the boards. Slide to it and come to rest inside it.',
-      `${keyLabel('secondary')} pushes off; ${keyPhrase('art1')} stops you dead. Only the first stop counts.`,
+      `Hold ${keyLabel('secondary')} to slide; ${keyPhrase('art1')} stops you dead. Only the first stop counts.`,
       ...TIERS.slice(0, TIERS.findIndex((t) => t.rules === r) + 1).flatMap((t) => t.rules.lines),
     ];
   },

@@ -15,7 +15,7 @@ import { street } from '../world/city/street';
 import { wardWon } from '../combat/ward';
 import type { Action } from './keymap';
 import { audit as auditOffers } from '../rooftop/offers';
-import type { TechniqueId } from '../techniques/kit';
+import { hasMax, TECHNIQUE_IDS, type TechniqueId } from '../techniques/kit';
 import type { PoseName, HandPose } from '../hands/poses';
 import { MASTERY_CONFIG } from '../mastery/mastery';
 import { postsView } from '../drills/strikingPosts';
@@ -26,6 +26,7 @@ import { tensionView } from '../techniques/kits/tension';
 import { wetStoneView } from '../drills/wetStone';
 import { electroView } from '../techniques/kits/electro';
 import { darkView } from '../techniques/kits/dark';
+import { frictionView } from '../techniques/kits/friction';
 import { kaeshiView } from '../drills/kaeshi';
 import { vapourView } from '../techniques/kits/fuelVapour';
 import { fuelHands } from '../techniques/kits/fuel';
@@ -59,6 +60,8 @@ export interface DebugApi {
   skipTutorial(): void;
   god(on?: boolean): void;
   technique(id: TechniqueId): void;
+  // Every Technique, whether or not it has a Maximum Output.
+  techniques(): TechniqueId[];
   camera(mode: CameraMode): void;
   look(yaw: number, pitch: number): void;
   cast(slot: KeySlot): void;
@@ -79,6 +82,8 @@ export interface DebugApi {
   electro(): ReturnType<typeof electroView>;
   // Dark Dimension's storage and its drill, as the checks read them.
   dark(): ReturnType<typeof darkView>;
+  // Friction's stance (feet, glide, stride, wall, ceiling, flight, dive) and what it holds.
+  friction(): ReturnType<typeof frictionView>;
   kaeshi(): ReturnType<typeof kaeshiView>;
   // Fuel's vapour, what it has burned, the hands' herd or pour, and the Dōkasen posts, as the checks read them.
   fuel(): ReturnType<typeof vapourView> & { hands: ReturnType<typeof fuelHands>; dokasen: ReturnType<typeof dokasenView>; flames: number[][] };
@@ -253,6 +258,7 @@ export function installDebug(game: Game): void {
     skipTutorial() { game.tutorial.skip(); },
     god(on = true) { game.combat.god = on; },
     technique(id) { game.setTechnique(id); },
+    techniques() { return [...TECHNIQUE_IDS]; },
     camera(mode) { game.cam.snap(mode); game.setCamera(mode); },
     look(yaw, pitch) { game.cam.yaw = yaw; game.cam.pitch = pitch; },
     cast(slot) { game.techniques.cast(slot, true); },
@@ -285,6 +291,7 @@ export function installDebug(game: Game): void {
     wetStone() { return wetStoneView(); },
     electro() { return electroView(game); },
     dark() { return darkView(game); },
+    friction() { return frictionView(); },
     kaeshi() { return kaeshiView(); },
     fuel() { return { ...vapourView(), hands: fuelHands(), dokasen: dokasenView(), flames: game.world.flames.map((f) => [f.x, f.y, f.z]) }; },
     quitDrill() { game.drills.abandon(); if (appState.value.kind === 'drill') setState({ kind: 'explore' }); },
@@ -296,7 +303,7 @@ export function installDebug(game: Game): void {
     cutscenes() {
       const c = game.cutscenes, cam = game.renderer.camera.position;
       const defs: CutsceneView['defs'] = {};
-      for (const d of [...Object.values(KITS).map((k) => k.cutscene), ...Object.values(BOSS_ULTIMATES).map((u) => u!.cutscene)]) {
+      for (const d of [...Object.values(KITS).filter(hasMax).map((k) => k.cutscene), ...Object.values(BOSS_ULTIMATES).map((u) => u!.cutscene)]) {
         const t = cutsceneTiming(d);
         defs[d.id] = { total: t.total, beat: t.beat, shots: d.shots.length, pull: d.pull, reach: d.reach };
       }

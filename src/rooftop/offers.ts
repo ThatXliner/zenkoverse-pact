@@ -69,7 +69,6 @@ const SPECIFIC: Template[] = [
   { id: 'fusewalk', name: 'Fuse Walker', only: 'fuel', kinds: ['primary'], shape: 'lay', behaviors: ['fan'], restrict: ['trigger:grounded', 'resource:half'] },
   { id: 'wick', name: 'Wick', only: 'fuel', kinds: ['primary'], shape: 'soak', behaviors: ['linger'], restrict: ['range:touch', 'target:people'] },
   { id: 'shepherd', name: 'Shepherd', only: 'fuel', kinds: ['secondary'], shape: 'herd', restrict: ['duration:held', 'direction:front'] },
-  { id: 'skaters', name: 'Skater\'s Line', only: 'friction', kinds: ['primary'], shape: 'railstep', behaviors: ['heel'], restrict: ['direction:line', 'target:people'] },
   { id: 'netter', name: 'Netter\'s Hand', only: 'dark', kinds: ['primary'], shape: 'seal', behaviors: ['catch'], restrict: ['storage:one', 'trigger:grounded'] },
   { id: 'quartermaster', name: 'Quartermaster', only: 'dark', kinds: ['primary'], shape: 'seal', restrict: ['storage:still', 'range:short'] },
   { id: 'trapdoor', name: 'Trapdoor', only: 'dark', kinds: ['secondary'], shape: 'summon', behaviors: ['overhead'], restrict: ['direction:front', 'resource:half'] },

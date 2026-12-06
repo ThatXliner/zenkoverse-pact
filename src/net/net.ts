@@ -3,6 +3,7 @@ import { signal } from '@preact/signals';
 import type { Game } from '../app/game';
 import { toast } from '../app/game';
 import { KITS } from '../techniques/techniques';
+import { hasMax } from '../techniques/kit';
 import { PLAYER_SUIT } from '../character/avatar';
 import { FxWire } from './fxwire';
 import { PropSync } from './propsync';
@@ -17,7 +18,7 @@ import type { GestureVariant } from '../mastery/mastery';
 import { cutsceneTiming, enemyActor, playerActor, type CutsceneDef } from '../cutscene/cutscene';
 import type { MeleeWeight } from '../combat/rules';
 
-const kitOfCutscene = (id: string) => Object.values(KITS).find((k) => k.cutscene.id === id) ?? null;
+const kitOfCutscene = (id: string) => Object.values(KITS).filter(hasMax).find((k) => k.cutscene.id === id) ?? null;
 
 export type NetStatus = 'off' | 'connecting' | 'online' | 'reconnecting' | 'full';
 
@@ -53,6 +54,12 @@ export function cleanRoom(s: string): string { return s.toLowerCase().replace(/[
 const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
 const v3 = (v: THREE.Vector3): Vec3 => [Math.round(v.x * 1000) / 1000, Math.round(v.y * 1000) / 1000, Math.round(v.z * 1000) / 1000];
 const SEND_MS = 1000 / RULES.sendHz;
+// The body's kit pose as the other screens draw it (STATE_FLAG).
+const poseFlags = (g: Game): number => {
+  const a = g.avatar;
+  return (a.glide ? STATE_FLAG.glide : 0) | (g.techniques.current?.held ? STATE_FLAG.holding : 0) | (a.wall ? STATE_FLAG.wall : 0) | (a.wall?.run ? STATE_FLAG.run : 0)
+    | (a.hands === 'pin' ? STATE_FLAG.pin : 0) | (a.hands === 'hang' ? STATE_FLAG.hang : 0) | (a.hands === 'press' ? STATE_FLAG.press : 0);
+};
 
 // The client side of an online room: one socket, the other players' bodies,
 // and the bridge between this player's simulation and the server. Movement
@@ -471,7 +478,7 @@ export class Net {
       if (now - this.lastSend >= SEND_MS - 2) {
         this.lastSend = now;
         const s = g.techniques.sign;
-        this.send({ type: 'state', s: { ct: now, p: v3(g.player.position), v: v3(g.player.velocity), yaw: Math.round(g.bodyYaw * 1000) / 1000, pitch: g.cam.isTop ? 0 : Math.round(g.cam.pitch * 1000) / 1000, g: g.player.grounded, sign: s.kind === 'signing' || g.cutscenes.sealing ? 1 : s.kind === 'primed' ? 2 : 0, cine: g.cutscenes.active, f: [Math.round(g.aura.field.radius * 100) / 100, Math.round(g.aura.field.density * 100) / 100, Math.round(g.aura.pushLimit * 100) / 100], e: eyeCode(g.combat.eye), h: Math.round(Math.min(1, g.avatar.heat) * 100) / 100, k: (g.avatar.glide ? STATE_FLAG.glide : 0) | (g.techniques.current?.held ? STATE_FLAG.holding : 0) } });
+        this.send({ type: 'state', s: { ct: now, p: v3(g.player.position), v: v3(g.player.velocity), yaw: Math.round(g.bodyYaw * 1000) / 1000, pitch: g.cam.isTop ? 0 : Math.round(g.cam.pitch * 1000) / 1000, g: g.player.grounded, sign: s.kind === 'signing' || g.cutscenes.sealing ? 1 : s.kind === 'primed' ? 2 : 0, cine: g.cutscenes.active, f: [Math.round(g.aura.field.radius * 100) / 100, Math.round(g.aura.field.density * 100) / 100, Math.round(g.aura.pushLimit * 100) / 100], e: eyeCode(g.combat.eye), h: Math.round(Math.min(1, g.avatar.heat) * 100) / 100, k: poseFlags(g) } });
       }
     } else this.fx.take();
     this.props.update(raw);

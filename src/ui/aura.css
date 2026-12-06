@@ -26,6 +26,11 @@
 .aura-meter .bars > i.full > b { background: var(--a); box-shadow: 0 0 6px var(--a); }
 .aura-meter .lbl .q { white-space: nowrap; font-weight: 700; color: var(--a); font-variant-numeric: tabular-nums; }
 .aura-meter .bars.filled > i.full { animation: aura-filled 0.9s var(--ease); }
+/* A cancel the meter couldn't pay for: the bars dim and flicker once with a red edge, then come back, and a red tick marks its price. */
+.aura-meter .bars.short { animation: aura-short 0.42s steps(1, end); }
+.aura-meter .bars.short > i { border-color: rgba(255,138,122,0.75); }
+.aura-meter .bars > i > u { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #ff8a7a; }
+@keyframes aura-short { 0% { opacity: 0.35; } 25% { opacity: 0.8; } 50% { opacity: 0.3; } 75% { opacity: 0.65; } 100% { opacity: 1; } }
 @keyframes aura-filled { 0% { filter: brightness(2.4); transform: skewX(-18deg) scaleY(2); } 100% { filter: none; transform: skewX(-18deg); } }
 @keyframes aura-denied { 0%, 100% { translate: 0; } 20% { translate: -4px; } 45% { translate: 3px; } 70% { translate: -2px; } }
 

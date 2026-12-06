@@ -41,7 +41,7 @@ import type { AudioView } from '../audio/audio';
 import { CUES, isCue, type Cue } from '../audio/cues';
 import type { EyeId } from '../eyes/registry';
 import { eyeUi } from '../eyes/ui';
-import { meleeUi, type BlowLog, type CancelLog } from '../combat/fight';
+import { meleeUi, type BlowLog, type CancelLog, type RefusalLog } from '../combat/fight';
 import { FIGHT, blockstunOf, comboScale, stunOf, timing } from '../combat/rules';
 import { guardUi, type GuardLog } from '../combat/guard';
 import { yardUi, type FrameCard } from '../combat/yard';
@@ -224,10 +224,13 @@ export interface FightView {
   // The player held by the other side (issue #132): hitstun and a parried reel left, and the combo it is in.
   held: { stun: number; reel: number; combo: { hits: number; stun: number } };
   cancels: CancelLog[];
+  // Cancels the meter refused, and whether the HUD's bars are flickering for one.
+  refusals: RefusalLog[];
+  short: boolean;
   loan: { amount: number; left: number } | null;
   rushing: boolean;
   meter: { value: number; log: { t: string; n: number; why: string; at: number; tick: number }[]; hud: { value: number | null; full: number | null; label: string | null }; charge: number };
-  cancelRules: Record<string, number>;
+  cancelRules: Record<string, number | boolean>;
   // The hand guard (src/combat/guard.ts): what it is doing, its meter, the
   // dodge's frame, whether strikes pass through now, the parried body still
   // open to a counter, every strike's outcome, what the HUD shows, and the
@@ -235,8 +238,10 @@ export interface FightView {
   guard: {
     state: string; frame: number | null; left: number | null; fresh: boolean | null; parrying: boolean; meter: number;
     dodge: number | null; evading: boolean; dashCooldown: number; counterOn: string | null; counterLeft: number;
+    // The parry's window now, whether it is the launched one, and a combo parry's frames left.
+    window: number; launched: boolean; stunParry: number;
     log: GuardLog[]; hud: { left: number; state: string; meter: boolean; text: string | null; mark: boolean; stance: string | null; hands: boolean };
-    rules: Record<string, number>;
+    rules: Record<string, number | boolean>;
   };
 }
 
@@ -244,7 +249,7 @@ export interface FightView {
 export interface BodyView {
   key: string; state: string; reel: number; hp: number; at: [number, number, number]; guardBroken: number; hitstun: number; evade: number; combo: { hits: number; stun: number; damage: number };
   level: number; attackCd: number;
-  hands: { state: string; frame: number | null; meter: number; parrying: boolean; up: boolean; dodge: number | null; evading: boolean; counter: number; log: { tick: number; t: string; slip?: boolean }[]; stance: string | null; skill: Record<string, unknown> } | null;
+  hands: { state: string; frame: number | null; meter: number; parrying: boolean; up: boolean; dodge: number | null; evading: boolean; counter: number; log: { tick: number; t: string; slip?: boolean }[]; stance: string | null; skill: Record<string, unknown>; window: number; launched: boolean; stunParry: number } | null;
 }
 
 export interface NetView {
@@ -416,7 +421,7 @@ export function installDebug(game: Game): void {
         return {
           key: e.key, state: e.state, reel: e.reel, hp: e.hp, at: [e.position.x, e.position.y, e.position.z], guardBroken: e.guardBroken, hitstun: e.hitstun, evade: e.evade, combo: { ...e.combo },
           level: e.level, attackCd: e.attackCd,
-          hands: d && s ? { state: s.kind, frame: 'frame' in s ? s.frame : null, meter: d.meter, parrying: d.parrying, up: d.up, dodge: d.dodge, evading: d.evading, counter: d.counterLeft, log: d.log.map((l) => ({ ...l })), stance: e.avatar.stance, skill: { ...d.skill, taste: { ...d.skill.taste } } } : null,
+          hands: d && s ? { state: s.kind, frame: 'frame' in s ? s.frame : null, meter: d.meter, parrying: d.parrying, up: d.up, dodge: d.dodge, evading: d.evading, counter: d.counterLeft, log: d.log.map((l) => ({ ...l })), stance: e.avatar.stance, skill: { ...d.skill, taste: { ...d.skill.taste } }, window: d.window, launched: d.launched, stunParry: d.stunParry } : null,
         };
       };
       return {
@@ -431,12 +436,13 @@ export function installDebug(game: Game): void {
         scaleAt: Array.from({ length: 14 }, (_, i) => comboScale(i)),
         cap: FIGHT.comboStunCap,
         held: { stun: m.stun, reel: m.reel, combo: { ...m.combo } },
-        cancels: m.cancels.map((c) => ({ ...c })), loan: m.loan && { ...m.loan }, rushing: game.player.rushing,
+        cancels: m.cancels.map((c) => ({ ...c })), refusals: m.refusals.map((c) => ({ ...c })), short: document.querySelector('.aura-meter .bars')?.getAttribute('data-short') === 'yes',
+        loan: m.loan && { ...m.loan }, rushing: game.player.rushing,
         meter: (() => {
           const el = document.querySelector<HTMLElement>('.aura-meter .bars');
           return { value: game.aura.meter, log: game.aura.meterLog.map((l) => ({ ...l })), charge: game.techniques.charge, hud: { value: el ? Number(el.dataset.meter) : null, full: el ? Number(el.dataset.full) : null, label: document.querySelector('.aura-meter .lbl .q')?.textContent?.replace(/\s/g, ' ').replace(/^ · /, '') ?? null } };
         })(),
-        cancelRules: { cost: FIGHT.cancelCost, whiff: FIGHT.cancelOnWhiffCost, loan: FIGHT.cancelLoanFrames, windup: FIGHT.cancelWindup, dash: FIGHT.cancelDash, dashFrames: FIGHT.cancelDashFrames, max: FIGHT.meterMax, bar: FIGHT.meterBar, dealt: FIGHT.meterGainDealt, taken: FIGHT.meterGainTaken, blocked: FIGHT.meterGainBlocked, guarded: FIGHT.meterGainGuarded, parry: FIGHT.parryMeterGain, super: FIGHT.superCost },
+        cancelRules: { cost: FIGHT.cancelCost, whiff: FIGHT.cancelOnWhiffCost, loan: FIGHT.cancelLoanFrames, windup: FIGHT.cancelWindup, dash: FIGHT.cancelDash, dashFrames: FIGHT.cancelDashFrames, max: FIGHT.meterMax, bar: FIGHT.meterBar, dealt: FIGHT.meterGainDealt, taken: FIGHT.meterGainTaken, blocked: FIGHT.meterGainBlocked, guarded: FIGHT.meterGainGuarded, parry: FIGHT.parryMeterGain, super: FIGHT.superCost, refund: FIGHT.cancelRefundOnHit, chain: FIGHT.cancelChainFrames, comboParry: FIGHT.comboParry, launchedWindow: FIGHT.launchedParryWindow, parryCancel: FIGHT.parryCancel },
         remotes: game.net ? [...game.net.remotes.values()].map((r) => ({ id: r.id, gesture: r.gestureKey, performing: r.avatar.performing })) : [],
         guard: (() => {
           const gd = m.guard, s = gd.state;
@@ -445,6 +451,7 @@ export function installDebug(game: Game): void {
             state: s.kind, frame: 'frame' in s ? s.frame : null, left: 'left' in s ? s.left : null, fresh: 'fresh' in s ? s.fresh : null,
             parrying: gd.parrying, meter: gd.meter, dodge: gd.dodge, evading: gd.evading, dashCooldown: game.player.dashCooldown,
             counterOn: gd.counterOn?.key ?? null, counterLeft: gd.counterLeft, log: gd.log.map((l) => ({ ...l })),
+            window: gd.window, launched: gd.launched, stunParry: gd.stunParry,
             hud: { left: guardUi.left.value, state: guardUi.state.value, meter: !!el, text: el?.querySelector('.val')?.textContent ?? null, mark: gd.marked, stance: game.avatar.stance, hands: game.hands.guarding },
             rules: { arc: FIGHT.guardArc, size: FIGHT.guardMeterSize, fill: FIGHT.guardFillPerBlockedDamage, regen: FIGHT.guardRegenPerFrame, breakFrames: FIGHT.guardBreakFrames, window: FIGHT.parryWindow, tap: FIGHT.parryTap, whiff: FIGHT.parryWhiffLag, stun: FIGHT.parryStunOnAttacker, punish: FIGHT.parryPunishDamage, punishKnock: FIGHT.parryPunishKnockback, counter: FIGHT.parryCounterFrames, iFrames: FIGHT.dodgeIFrames, dodgeRecovery: FIGHT.dodgeRecovery, dodgeCooldown: FIGHT.dodgeCooldown, buffer: FIGHT.bufferFrames },
           };

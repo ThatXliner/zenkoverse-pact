@@ -128,6 +128,25 @@ export const FIGHT = {
   parryCounterFrames: 120,
   // After a parry, blows pass through the parrier for this many frames.
   parryGraceFrames: 10,
+  // From being hit until the feet are back down and the hitstun is over, a
+  // parry's window is this long instead of `parryWindow`: falling or reeling
+  // into the next blow is all there is to do (Fluid's `launchedParryWindow`).
+  launchedParryWindow: 20,
+  // The combo parry (Fluid's `comboParry`): in hitstun, one Z tap per hit
+  // opens a parry's window, counted from the press. The next blow is turned
+  // back as any parry turns one back if a cancel started it (or it came out
+  // of a cancel's dash, within `cancelChainFrames`), or if the one struck is
+  // in the air. A window that runs out in hitstun adds `parryWhiffLag` to it;
+  // one still open as the hitstun ends carries on as an ordinary parry.
+  // Cancel loops and juggles can be broken; strings that need no cancel
+  // still combo.
+  comboParry: true,
+  // A parry cancels, in its window or its lag, for `cancelOnWhiffCost`:
+  // into a fresh parry on a Z tap, or into any action pressed in it (a blow,
+  // a cast, the dodge). A parry that gets waited out now costs meter instead
+  // of a hit; with no meter it plays out as before, so mashing Z still has a
+  // price (Fluid's `parryCancel`).
+  parryCancel: true,
   // Z in a blow's windup takes the blow back for a guard (or a parry), free.
   guardCancelWindup: true,
   // The dash on C is the dodge: `dodgeIFrames` frames strikes pass through,
@@ -142,14 +161,26 @@ export const FIGHT = {
   // takes over: a blow, a cast, the guard, or a fresh direction. A move's own
   // button cancels it only once it has connected, so mashing a whiff does
   // not restart it; a light that connected chains into the next for free
-  // (`chainOnHit`). Fluid found that cost was never what made cancelling
-  // feel bad; distance and time were. So cancels are free, on a hit and on a
-  // whiff, and a cancel is a loan: whatever it cost comes back if a hit lands
-  // within `cancelLoanFrames`. The costs stay rules, in aura meter, so a
-  // ruleset can charge for them again.
-  cancelCost: 0,
-  cancelOnWhiffCost: 0,
+  // (`chainOnHit`).
+  //
+  // Cancels cost aura meter again, at less than half Fluid's old price:
+  // `cancelCost` out of a move that connected, `cancelOnWhiffCost` out of a
+  // whiff (Fluid: 25/40, then free, then 10/20). Price alone can't stop a
+  // loop: with the refund, a loop that keeps landing pays for itself once
+  // there is meter to start it. The combo parry below is the answer to
+  // loops; the price decides how freely you cancel in neutral and out of a
+  // whiff. Too little meter and the cancel doesn't happen: the press waits
+  // for the move to end, as any buffered press does. Casts pay the same, in
+  // and out, and so does the cancel's dash.
+  cancelCost: 10,
+  cancelOnWhiffCost: 20,
+  // A cancel is a loan: whatever it cost comes back if a hit lands within
+  // `cancelLoanFrames`. Long enough for a movement cancel and then an attack.
+  cancelRefundOnHit: true,
   cancelLoanFrames: 45,
+  // A blow started within this many frames of a cancel still counts as
+  // cancel-started, for the combo parry: the dash's run-up and its swing.
+  cancelChainFrames: 20,
   // A move started by a cancel winds up in this share of its windup, so it
   // can catch what the last move hit before it flies out of reach.
   cancelWindup: 0.5,
@@ -239,24 +270,27 @@ export const FIGHT = {
 //   read    chance, when the player steps into its reach, that the enemy
 //           guards ahead of a blow rather than on sight of one (Inkbout's
 //           anticipation). New players rarely do; a level 9 often does.
+//   sharp   chance, caught in a cancel loop or a juggle, that a level that
+//           parries tries a combo parry once it has seen the follow-up for
+//           its reaction time (Inkbout's `sharp`).
 // Levels below 7 carry a new player's taste: they swing, rarely guard, and
 // barely dodge; guarding comes at 1, dodging at 4 and parrying at 7, then
 // grow toward even by Smash's level values.
-export interface SkillRow { react: number; every: number; slip: number; late: number; drop: number; read: number }
+export interface SkillRow { react: number; every: number; slip: number; late: number; drop: number; read: number; sharp: number }
 export interface Skill extends SkillRow { level: number; guards: boolean; dodges: boolean; parries: boolean; taste: { guard: number; dodge: number; parry: number } }
 export const CPU = {
   maxLevel: 10,
   anchors: {
-    1: { react: 48, every: 26, slip: 0.45, late: 12, drop: 0.95, read: 0.04 },
-    3: { react: 34, every: 18, slip: 0.3, late: 10, drop: 0.8, read: 0.1 },
-    5: { react: 30, every: 16, slip: 0.22, late: 9, drop: 0.68, read: 0.24 },
-    6: { react: 28, every: 15, slip: 0.19, late: 8, drop: 0.62, read: 0.32 },
-    7: { react: 27, every: 14, slip: 0.18, late: 8, drop: 0.6, read: 0.4 },
-    8: { react: 24, every: 13, slip: 0.14, late: 6, drop: 0.5, read: 0.5 },
+    1: { react: 48, every: 26, slip: 0.45, late: 12, drop: 0.95, read: 0.04, sharp: 0 },
+    3: { react: 34, every: 18, slip: 0.3, late: 10, drop: 0.8, read: 0.1, sharp: 0.1 },
+    5: { react: 30, every: 16, slip: 0.22, late: 9, drop: 0.68, read: 0.24, sharp: 0.2 },
+    6: { react: 28, every: 15, slip: 0.19, late: 8, drop: 0.62, read: 0.32, sharp: 0.25 },
+    7: { react: 27, every: 14, slip: 0.18, late: 8, drop: 0.6, read: 0.4, sharp: 0.28 },
+    8: { react: 24, every: 13, slip: 0.14, late: 6, drop: 0.5, read: 0.5, sharp: 0.38 },
     // A strong person: reacts at human speed, misjudges now and then, and wins on reads.
-    9: { react: 14, every: 8, slip: 0.04, late: 3, drop: 0.2, read: 0.65 },
+    9: { react: 14, every: 8, slip: 0.04, late: 3, drop: 0.2, read: 0.65, sharp: 1 },
     // Past a person: sees a move 7 frames in, rethinks 15 times a second, never misjudges.
-    10: { react: 7, every: 4, slip: 0, late: 0, drop: 0, read: 0.8 },
+    10: { react: 7, every: 4, slip: 0, late: 0, drop: 0, read: 0.8, sharp: 1 },
   } as Record<number, SkillRow>,
   from: { guard: 1, dodge: 4, parry: 7 },
   // Smash's level values (Brawl on), 0 at level 1 to 1 at 9: how far a level
@@ -271,7 +305,7 @@ export const CPU = {
   rooftop: [1, 2, 3, 4, 5, 6, 7, 7],
 } as const;
 
-const SKILL_ROWS: (keyof SkillRow)[] = ['react', 'every', 'slip', 'late', 'drop', 'read'];
+const SKILL_ROWS: (keyof SkillRow)[] = ['react', 'every', 'slip', 'late', 'drop', 'read', 'sharp'];
 const SKILL_FRAMES: ReadonlySet<keyof SkillRow> = new Set(['react', 'every', 'late']);
 // A level's skill: the anchors either side blended, and the taste by Smash's value.
 export function skillAt(level: number): Skill {
@@ -311,3 +345,8 @@ export const comboScale = (hits: number): number => Math.max(FIGHT.comboMinScale
 
 // Frames the attacker is ahead once a blow that connected on frame `hitFrame` ends.
 export const advantage = (m: MoveDef, hitFrame: number, stun: number): number => stun - (timing(m).total - hitFrame);
+
+// A parry's window: longer from being hit until back on the feet and out of
+// hitstun (FIGHT.launchedParryWindow), when there's nothing to do but fall or
+// reel into what waits.
+export const parryWindowOf = (launched: boolean): number => (launched ? Math.max(FIGHT.parryWindow, FIGHT.launchedParryWindow) : FIGHT.parryWindow);

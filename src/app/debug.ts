@@ -419,7 +419,7 @@ export function installDebug(game: Game): void {
         cancels: m.cancels.map((c) => ({ ...c })), loan: m.loan && { ...m.loan }, rushing: game.player.rushing,
         meter: (() => {
           const el = document.querySelector<HTMLElement>('.aura-meter .bars');
-          return { value: game.aura.meter, log: game.aura.meterLog.map((l) => ({ ...l })), charge: game.techniques.charge, hud: { value: el ? Number(el.dataset.meter) : null, full: el ? Number(el.dataset.full) : null, label: el?.querySelector('.q')?.textContent ?? null } };
+          return { value: game.aura.meter, log: game.aura.meterLog.map((l) => ({ ...l })), charge: game.techniques.charge, hud: { value: el ? Number(el.dataset.meter) : null, full: el ? Number(el.dataset.full) : null, label: document.querySelector('.aura-meter .lbl .q')?.textContent?.replace(/\s/g, ' ').replace(/^ · /, '') ?? null } };
         })(),
         cancelRules: { cost: FIGHT.cancelCost, whiff: FIGHT.cancelOnWhiffCost, loan: FIGHT.cancelLoanFrames, windup: FIGHT.cancelWindup, dash: FIGHT.cancelDash, dashFrames: FIGHT.cancelDashFrames, max: FIGHT.meterMax, bar: FIGHT.meterBar, dealt: FIGHT.meterGainDealt, taken: FIGHT.meterGainTaken, blocked: FIGHT.meterGainBlocked, guarded: FIGHT.meterGainGuarded, parry: FIGHT.parryMeterGain, super: FIGHT.superCost },
         remotes: game.net ? [...game.net.remotes.values()].map((r) => ({ id: r.id, gesture: r.gestureKey, performing: r.avatar.performing })) : [],

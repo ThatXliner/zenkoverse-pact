@@ -31,7 +31,7 @@ export function AuraMeter() {
   const denied = useMoved(String(meleeUi.denied.value), 450);
   return (
     <div class={`aura-meter ${f.state} ${f.ended ?? ''} ${short ? 'short' : ''} ${denied ? 'denied' : ''}`} data-aura={f.state} data-strike={short ? 'short' : 'ok'}>
-      <span class="lbl"><b class="jp">気</b><span class="w">Aura · {w.state}</span></span>
+      <span class="lbl"><b class="jp">気</b><span class="w">Aura · {w.state}</span><MeterQ /></span>
       <span class="val">{w.detail}</span>
       <div class="track"><i style={{ width: `${Math.max(0, Math.min(1, fill)) * 100}%` }} /><s style={{ left: `${pct(tr.potential)}%` }} /><u style={{ left: `${pct(cost)}%` }} title={`${keyLabel('strike')}: aura strike`} /></div>
       <span class={`sub ${showSub ? 'on' : ''}`} title="Refinement sets how dense and strong your field is. Its potential falls as your Technique is broader and as you inscribe more Pacts.">
@@ -43,7 +43,7 @@ export function AuraMeter() {
   );
 }
 
-// The aura meter (issue #131): two bars under the pool that only the fight
+// The aura meter (issue #131): two bars over the aura's name that only the fight
 // fills, by hits dealt and taken. A full bar lights in the aura's colour and
 // flashes once as it fills; Q (Maximum Output) spends one. Folded away until
 // there is something in it.
@@ -58,9 +58,15 @@ function MeterBars() {
         const f = Math.max(0, Math.min(1, (m.value - i * FIGHT.meterBar) / FIGHT.meterBar));
         return <i key={i} class={f >= 1 - 1e-6 ? 'full' : ''}><b style={{ width: `${f * 100}%` }} /></i>;
       })}
-      <span class="q">{full > 0 && techUi.slots.value.max?.kind === 'max' ? `${keyLabel('max')} ×${full}` : ''}</span>
     </div>
   );
+}
+
+// How many Qs the meter holds, after the aura's name: "Q ×1". Nothing
+// for a Technique with no Maximum Output, or with less than a bar.
+function MeterQ() {
+  const full = Math.floor(auraUi.meter.value.value / FIGHT.meterBar + 1e-6);
+  return <b class="q">{full > 0 && techUi.slots.value.max?.kind === 'max' ? `\u00a0·\u00a0${keyLabel('max')}\u00a0×${full}` : ''}</b>;
 }
 
 // True for `ms` after `key` changes; false to begin with.

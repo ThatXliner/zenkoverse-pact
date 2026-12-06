@@ -16,15 +16,15 @@
 .aura-meter.short .track > u { box-shadow: 0 0 0 1px rgba(255,138,122,0.7); }
 .aura-meter.denied .track { animation: aura-denied 0.4s var(--ease); }
 /* The aura meter: two thin bars that hits fill; a full one lights, and flashes as it fills. */
-/* It hangs just under the pool's track and takes no room of its own, so the HUD does not grow as it fills. */
+/* It sits in the gap over the aura's name and takes no room of its own, so the HUD does not grow as it fills. */
 .aura-meter { position: relative; }
-.aura-meter .bars { position: absolute; left: 0; right: 0; top: 100%; margin-top: 4px; display: grid; grid-template-columns: 1fr 1fr auto; gap: 5px; align-items: center; max-height: 0; opacity: 0; overflow: hidden; transition: max-height 0.4s var(--ease), opacity 0.4s var(--ease); }
+.aura-meter .bars { position: absolute; left: 0; right: 0; bottom: 100%; margin-bottom: 1px; display: grid; grid-template-columns: 1fr 1fr; gap: 5px; align-items: center; max-height: 0; opacity: 0; overflow: hidden; transition: max-height 0.4s var(--ease), opacity 0.4s var(--ease); }
 .aura-meter .bars:not(.on) { display: none; }
 .aura-meter .bars.on { max-height: 2em; opacity: 1; animation: fade 0.4s var(--ease); }
 .aura-meter .bars > i { position: relative; height: 4px; overflow: hidden; background: rgba(20,16,28,0.55); border: 1px solid var(--ink-line); transform: skewX(-18deg); }
 .aura-meter .bars > i > b { position: absolute; inset: 0; right: auto; background: rgba(243,238,228,0.7); transition: width 0.18s var(--ease); }
 .aura-meter .bars > i.full > b { background: var(--a); box-shadow: 0 0 6px var(--a); }
-.aura-meter .bars .q { min-width: 2.6em; font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-align: right; color: var(--a); font-variant-numeric: tabular-nums; }
+.aura-meter .lbl .q { white-space: nowrap; font-weight: 700; color: var(--a); font-variant-numeric: tabular-nums; }
 .aura-meter .bars.filled > i.full { animation: aura-filled 0.9s var(--ease); }
 @keyframes aura-filled { 0% { filter: brightness(2.4); transform: skewX(-18deg) scaleY(2); } 100% { filter: none; transform: skewX(-18deg); } }
 @keyframes aura-denied { 0%, 100% { translate: 0; } 20% { translate: -4px; } 45% { translate: 3px; } 70% { translate: -2px; } }

@@ -224,6 +224,12 @@ async function walkTutorial(tech) {
       await aimAtDummy(); await press('KeyT');
       await wait(2200);
     }),
+    'fuel.kept-lit': (id) => until(id, async () => {
+      await toDummy(5);
+      await want('KeyT', true); await wait(500);
+      await aimAtDummy(); await click(); await wait(1500);
+      await release();
+    }),
   };
 
   const passed = [];

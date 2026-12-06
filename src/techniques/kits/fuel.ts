@@ -8,7 +8,7 @@ import { kindle } from '../ignition';
 import type { Pact } from '../../pacts/schema';
 import { opening, blow, type CutsceneDef } from '../../cutscene/cutscene';
 import { GROUP_WORLD, GROUP_PROP } from '../../physics/world';
-import { addPuff, herd, blowOut, soak, vent, tickVapour, resetVapour, self, tally, VAPOUR } from './fuelVapour';
+import { addPuff, herd, blowOut, soak, vent, tickVapour, resetVapour, catchFire, self, tally, VAPOUR, type Puff } from './fuelVapour';
 import { dokasen, showStation } from '../../drills/dokasen';
 
 // Fuel (燃): the user makes a faint combustible vapour and moves it, and that
@@ -21,7 +21,8 @@ import { dokasen, showStation } from '../../drills/dokasen';
 // every rule of how it drifts, thins and burns, is src/techniques/kits/fuelVapour.ts.
 // She carries a lighter for when no flame is near. It is a lighter, not the
 // Technique: one small flame at her hand or a few metres off, through the
-// same ignition as every other fire.
+// same ignition as every other fire. Held lit, it lights the vapour as it
+// leaves her hand, so what she lays burns where it lands.
 
 const COLOR = 0xb4d23c;
 
@@ -30,8 +31,10 @@ const RESIDUE = { lay: 0.15, pour: 0.025, soak: 0.08, herd: 0.03, clear: -0.3, m
 // How long a herd outlasts the last frame its key was down, and how long an untimed one runs.
 const HOLD_GRACE = 0.12, HERD_TAP = 0.8;
 // The lighter: its cooldown, how far it tosses the flame toward the aim, the
-// reach of the flame at the hand and where it lands, and how fast it flies (m/s).
-const LIGHTER = { cooldown: 1.5, reach: 4.5, hand: 0.35, lands: 0.6, speed: 10 };
+// reach of the flame at the hand and where it lands, and how fast it flies
+// (m/s). Held lit: how often the flame at the hand is felt, and how far from
+// her feet a lit trail begins, so she does not stand in her own fire.
+const LIGHTER = { cooldown: 1.5, reach: 4.5, hand: 0.35, lands: 0.6, speed: 10, every: 0.12, clear: 1.4 };
 
 export const fuelUi = { residue: signal(0) };
 
@@ -66,9 +69,19 @@ interface Pouring { at: THREE.Vector3 | null; t: number; potency: number; range:
 let herding: Herding | null = null;
 let pouring: Pouring | null = null;
 let flicks = 0;
+// The lighter held lit: when the flame at the hand is next felt.
+let lit: { next: number } | null = null;
 
 const flatOf = (v: THREE.Vector3): THREE.Vector3 => { const f = v.clone().setY(0); return f.lengthSq() > 1e-6 ? f.normalize() : new THREE.Vector3(0, 0, -1); };
 const addResidue = (amount: number): void => { self.residue = THREE.MathUtils.clamp(self.residue + amount, 0, 1.2); };
+
+// A puff she makes. With the lighter held lit, it passes the flame on the way
+// out of her hand and lands burning.
+function place(g: Game, at: THREE.Vector3, r: number, d: number, potency: number, still = 0): Puff {
+  const p = addPuff(g, at, r, d, potency, still);
+  if (lit) { kindle(p.at, 0.1); g.tutorial.notify('lit-laid'); }
+  return p;
+}
 
 // Where the user is pointing on the ground now: under the cursor top-down,
 // else where the aim meets the world.
@@ -104,9 +117,9 @@ function lay(ctx: AbilityContext) {
     }
   }
   const step = 0.75;
-  for (let s = 0.45; s <= stop; s += step) for (const o of lines) {
+  for (let s = lit ? LIGHTER.clear : 0.45; s <= stop; s += step) for (const o of lines) {
     const at = me.clone().addScaledVector(dir, s).addScaledVector(side, o);
-    addPuff(g, at, r, fan ? 0.45 : 0.5, ctx.potency);
+    place(g, at, r, fan ? 0.45 : 0.5, ctx.potency);
     for (const e of bodies) if (Math.hypot(e.position.x - at.x, e.position.z - at.z) < r + 0.3) met.add(e);
   }
   // The trail ends on a drum: its bung is knocked open.
@@ -127,10 +140,11 @@ function pour(g: Game, p: Pouring, dt: number): void {
   const at = aimPoint(g), me = g.player.position;
   const off = at.clone().sub(me).setY(0);
   if (off.length() > p.range) at.copy(me).add(off.setLength(p.range));
+  else if (lit && off.length() < LIGHTER.clear) at.copy(me).add((off.lengthSq() > 1e-4 ? off : flatOf(g.cam.aimDirection())).setLength(LIGHTER.clear));
   if (p.t > 0 && p.at && p.at.distanceTo(at) < 0.55) return;
   p.t = 0.14;
   p.at = at.clone();
-  addPuff(g, at, 0.6, 0.42, p.potency);
+  place(g, at, 0.6, 0.42, p.potency);
   addResidue(RESIDUE.pour);
   g.audio.play('fuel.pour', { at });
 }
@@ -152,6 +166,7 @@ function douse(ctx: AbilityContext) {
   if (e) {
     soak(e, ctx.potency * (linger ? 1.3 : 1));
     at = e.center();
+    if (lit) { kindle(at, 0.6); g.tutorial.notify('lit-laid'); }
     // A spray in the face stings, no more: it is a touch, not a blow that moves anyone.
     g.combat.hitEnemy(e, 3 * ctx.potency, { from: me, stagger: false, kind: 'kinetic' });
     g.vfx.burst(at, 8, 'spark', 2, 0x8a9a3a, flat);
@@ -166,7 +181,7 @@ function douse(ctx: AbilityContext) {
       // Laid on the ground she stands on, never on top of whatever the aim falls on (a lantern's roof).
       at.y = Math.abs(aimed.y - me.y) < 0.8 ? aimed.y : me.y;
       if (prop) at.copy(prop.mesh.position);
-      addPuff(g, at, 0.75, 0.82, ctx.potency, linger ? 20 : 8);
+      place(g, at, 0.75, 0.82, ctx.potency, linger ? 20 : 8);
     }
   }
   g.vfx.trail([hand, hand.clone().lerp(at, 0.5).add(new THREE.Vector3(0, 0.15, 0)), at], COLOR, 0.22, 0.35);
@@ -202,14 +217,23 @@ function tickHerd(g: Game, h: Herding, dt: number): void {
 // A flick of the wheel lights whatever vapour is at her hand, and the flame is
 // tossed on toward the aim, up to a few metres, and lights what it lands in.
 // It hurts no one itself. Lit while she stands in her own vapour, it burns her.
-function flick(g: Game): void {
-  const me = g.player.position;
+// Held, it stays lit in her hand instead of being tossed: every bit of vapour
+// she lays meanwhile catches as it leaves the hand. Residue past `catches`
+// on the hand that holds it, and her hands go up too.
+function handOf(g: Game): THREE.Vector3 {
   const fwd = flatOf(g.cam.aimDirection()), right = new THREE.Vector3(-fwd.z, 0, fwd.x);
-  const hand = g.player.eye().addScaledVector(fwd, 0.35).addScaledVector(right, 0.18).add(new THREE.Vector3(0, -0.45, 0));
+  return g.player.eye().addScaledVector(fwd, 0.35).addScaledVector(right, 0.18).add(new THREE.Vector3(0, -0.45, 0));
+}
+
+function flick(g: Game, held: boolean): void {
+  const me = g.player.position;
+  const fwd = flatOf(g.cam.aimDirection());
+  const hand = handOf(g);
   flicks++;
   g.vfx.burst(hand, 5, 'spark', 1.4, 0xffd27a, fwd);
   g.audio.play('fuel.lighter', { at: hand });
   kindle(hand, LIGHTER.hand);
+  if (held) { lit = { next: LIGHTER.every }; g.tutorial.notify('kept-lit'); return; }
   const off = aimPoint(g).sub(me).setY(0);
   const d = Math.min(off.length(), LIGHTER.reach);
   if (d < 1) return;
@@ -224,12 +248,27 @@ function flick(g: Game): void {
   });
 }
 
+// The lighter held lit: a small flame at the hand, felt by whatever vapour it touches.
+function keepLit(g: Game, dt: number): boolean {
+  if (!lit) return false;
+  if (self.residue > VAPOUR.residue.catches) catchFire(g);
+  if ((lit.next -= dt) <= 0) {
+    lit.next = LIGHTER.every;
+    const hand = handOf(g);
+    g.vfx.flames(hand, 0.05, 2, 0.25);
+    kindle(hand, LIGHTER.hand);
+  }
+  return true;
+}
+
 const lighter: KitTool = {
   name: 'Lighter', glyph: '火', gesture: 'lighter', cooldown: LIGHTER.cooldown,
-  description: 'A plain lighter. It lights the vapour at your hand, or tosses the flame a few metres toward the aim.',
+  description: 'A plain lighter. Tap: it lights the vapour at your hand, or tosses the flame a few metres toward the aim. Hold: it stays lit, and the vapour you lay catches as it leaves your hand.',
   // Dōkasen is lit from the lantern.
   refuses: (g) => (g.drills.running === 'fuel-dokasen' ? 'Not in this drill: the lantern lights it' : null),
   use: flick,
+  keep: keepLit,
+  drop: () => { lit = null; },
 };
 
 // ---------------------------------------------------------------- Saturation
@@ -255,7 +294,7 @@ function saturate(ctx: AbilityContext) {
       const a = (i / n) * Math.PI * 2 + ring * 0.4;
       const at = center.clone().add(new THREE.Vector3(Math.cos(a) * rr, 0, Math.sin(a) * rr));
       if (Math.hypot(at.x - me.x, at.z - me.z) < 2.2 || rr > R) continue;
-      addPuff(g, at, 1.1, VAPOUR.best, ctx.potency * 1.2, 14);
+      place(g, at, 1.1, VAPOUR.best, ctx.potency * 1.2, 14);
     }
   }
   for (const e of g.techniques.enemiesInSphere(center, R)) { soak(e, ctx.potency * 1.5); if (e !== target) hits++; }
@@ -274,7 +313,7 @@ function saturate(ctx: AbilityContext) {
 // ---------------------------------------------------------------- the kit
 export const fuel: TechniqueKit = {
   id: 'fuel', name: 'Fuel', glyph: '燃', color: COLOR, type: 'Production, Matter', sfx: 'ボワッ',
-  blurb: 'Make a faint vapour that burns, and move it. The Technique cannot light it. You carry a lighter, or find a flame.',
+  blurb: 'Make a faint vapour that burns, and move it. The Technique cannot light it. You carry a lighter, or find a flame. Keep the lighter lit and it catches as you lay it.',
   breadth: 2,
   resource: { name: 'Vapour', max: 100, regen: 7, startsFull: true },
   gauge: { name: 'Residue', glyph: '油', value: fuelUi.residue },
@@ -405,7 +444,7 @@ export const fuel: TechniqueKit = {
       showStation(g, true);
     },
     reset(game) {
-      herding = null; pouring = null; flicks = 0;
+      herding = null; pouring = null; flicks = 0; lit = null;
       resetVapour();
       fuelUi.residue.value = 0;
       showStation(game, false);
@@ -414,5 +453,5 @@ export const fuel: TechniqueKit = {
   audio: { primary: 'fuel.cast', secondary: 'fuel.herd', max: 'fuel.max.cast' },
 };
 
-// For the checks: whether a herd or a pour is running now, and how often the lighter has been struck.
-export const fuelHands = (): { herding: boolean; pouring: boolean; took: number; flicks: number } => ({ herding: !!herding && herding.left > 0, pouring: !!pouring, took: herding?.took ?? 0, flicks });
+// For the checks: whether a herd or a pour is running now, how often the lighter has been struck, and whether it is held lit.
+export const fuelHands = (): { herding: boolean; pouring: boolean; took: number; flicks: number; lit: boolean } => ({ herding: !!herding && herding.left > 0, pouring: !!pouring, took: herding?.took ?? 0, flicks, lit: !!lit });

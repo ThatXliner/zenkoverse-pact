@@ -274,7 +274,8 @@ function charge(g: Game, hits: number): void {
   g.mastery.gainPassive('fuel', 'precision', 0.004 * hits);
 }
 
-function catchFire(g: Game): void {
+// The user's hands catch: the residue on them goes up.
+export function catchFire(g: Game): void {
   if (self.alight <= 0) g.audio.play('fuel.alight', { at: g.player.position });
   self.alight = VAPOUR.residue.alight;
   self.residue = 0;

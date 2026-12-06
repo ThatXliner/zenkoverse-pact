@@ -3,7 +3,8 @@
 // on any page error. It checks:
 //   entry: the title's Rooftop button, and the hall stair plus the board on the roof;
 //   eight waves to victory in the top-down and first-person views and to
-//   defeat in the over-the-shoulder and top-down views, with
+//   defeat in the over-the-shoulder and top-down views (no enemy swings
+//   through the 1 s hold on the player down), with
 //   the 35% heal, the Eye offer after wave 3, Aura Expansion from wave 1,
 //   scaling wave sizes, and the end screen's score, waves, Pacts and Wagers;
 //   every Pact offer: valid in the schema, shown as a readback sentence, and
@@ -267,7 +268,16 @@ async function defeatRun(camera, viewport) {
   await page.evaluate(() => window.game.loop(false));
   await page.evaluate((c) => { const g = window.game; g.god(false); g.rooftop.begin(); g.camera(c); g.step(6); }, camera);
   // The run is lost, the player is held down a moment, then the page turns to the end screen.
-  const reached = await stepUntil("g.rooftop.status().stage === 'ending'", 60 * 70, 10) && await stepUntil('false', 80)
+  const ending = await stepUntil("g.rooftop.status().stage === 'ending'", 60 * 70, 10);
+  // Through the 1 s hold on the player down, nobody swings at them any more (issue #132).
+  const hold = await page.evaluate(() => {
+    const g = window.game, G = g.game, hp0 = G.combat.hp;
+    let swinging = 0;
+    for (let i = 0; i < 55; i++) { g.step(1, 1 / 60); swinging += G.encounters.enemies.filter((e) => e.alive && (e.state === 'windup' || e.state === 'strike')).length; }
+    return { swinging, took: hp0 - G.combat.hp };
+  });
+  check(ending && hold.swinging === 0 && hold.took === 0, `${tag}: through the defeat hold no enemy winds up or strikes (${hold.swinging} enemy-frames swinging, ${hold.took} health taken)`);
+  const reached = ending && await stepUntil('false', 30)
     .then(() => page.waitForFunction(() => window.game.state() === 'rooftop-end', null, { timeout: 3000 })).then(() => true, () => false);
   check(reached, `${tag}: standing still loses the run`);
   const end = await page.evaluate(() => ({ lose: !!document.querySelector('.rt-sheet.end.lose'), waves: document.querySelector('[data-stat=waves]').textContent, pacts: document.querySelector('[data-stat=pacts]').textContent, text: document.querySelector('.rt-sheet.end').textContent }));

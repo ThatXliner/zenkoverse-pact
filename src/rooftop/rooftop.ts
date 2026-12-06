@@ -13,6 +13,7 @@ import { buildArena, type Arena } from './arena';
 import { pickOffers, type Offer } from './offers';
 import { slotWords } from '../pacts/readback';
 import { keyLabel } from '../app/keymap';
+import { CPU } from '../combat/rules';
 import { WAVES, WAVE_COUNT, SPAWN_GAP, HEAL_BETWEEN, EYE_AFTER, SCORE, CLEAR_BONUS, WAGER_BONUS, VICTORY_BONUS, roster, scaleFor } from './waves';
 
 // The rooftop trial: the classic arena loop (issue #34) on the hall's roof.
@@ -236,6 +237,8 @@ export class Rooftop {
     e.state = 'chase';
     this.tracked.push(e);
     const boss = key === 'kuroda' || key === 'ancient';
+    // Each wave plays a level up from the last (issue #132): its regulars at least the wave's.
+    if (!boss) e.setLevel(Math.max(e.level, CPU.rooftop[wave] ?? e.level));
     g.vfx.ring(at.clone().add(new THREE.Vector3(0, 0.08, 0)), boss ? (e.def.emissive ?? 0xff6a1a) : 0xffb36b, 0.3, boss ? 5 : 2.4, 0.5);
     g.vfx.burst(at.clone().add(new THREE.Vector3(0, 0.2, 0)), boss ? 24 : 8, 'spark', boss ? 7 : 4, 0xffb36b);
     g.audio.play(boss ? 'roof.boss' : 'roof.spawn', { at });

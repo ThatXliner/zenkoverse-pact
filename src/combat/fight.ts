@@ -6,7 +6,7 @@ import { hasArea } from './field';
 import { damageProp } from '../techniques/kits/shared';
 import type { CueName } from '../audio/cues';
 import { FIGHT, advantage, comboScale, stunOf, timing, type MoveDef, type MoveName, type Timing } from './rules';
-import { Guard } from './guard';
+import { Guard, stars, type StrikeOutcome } from './guard';
 import { PlayerController } from '../player/controller';
 
 // Bare hands, on the rules in src/combat/rules.ts (issue #114). R is the
@@ -61,7 +61,8 @@ interface Blow { def: MoveDef; tm: Timing; frame: number; dir: THREE.Vector3; hi
 // `frame` is the blow's frame it connected on, `scale` the combo's share,
 // `stun` the hitstun it dealt, `adv` the frames the attacker is ahead after it.
 // `counter` marks a hit of a counter combo after a parry.
-export interface BlowLog { blow: MoveName; target: string | null; amount: number; aura: number; t: number; tick: number; frame: number; scale: number; stun: number; hits: number; burst: boolean; adv: number | null; counter: boolean }
+// `guard` is what the body's own hands made of it (issue #132), when they did.
+export interface BlowLog { blow: MoveName; target: string | null; amount: number; aura: number; t: number; tick: number; frame: number; scale: number; stun: number; hits: number; burst: boolean; adv: number | null; counter: boolean; guard?: StrikeOutcome }
 // A press waiting for the hands, and the move it chose when made. One made
 // in the freeze of a blow of this player's landing (`waits`) keeps until
 // that blow is over, however long it runs.
@@ -138,6 +139,8 @@ export class Fight {
     this.queued = null;
     this.loan = null;
     this.dashLeft = 0;
+    this.stun = this.reel = 0;
+    this.combo.hits = this.combo.stun = 0;
     this.guard.reset();
   }
 
@@ -160,24 +163,93 @@ export class Fight {
   // An enemy's blow landed on this player (`heavy`: a slam, not a jab). In a
   // Technique cast's windup the first light blow is taken on the armour and
   // the cast comes out; a heavy one, or one more, stops it.
-  castStruck(heavy: boolean): void {
+  // True when the armour took it.
+  castStruck(heavy: boolean): boolean {
     const g = this.game, c = g.techniques.current;
-    if (!c || c.fired) return;
+    if (!c || c.fired) return false;
     if (this.armour.cast !== c) this.armour = { cast: c, hits: 0 };
     if (!heavy && this.armour.hits < FIGHT.castArmorHits) {
       this.armour.hits++;
       // The armour shows as a glint on the chest: the blow went in and the hands kept going.
       g.vfx.glint(g.player.position.clone().add(new THREE.Vector3(0, 1.3, 0)), 0.45, 0.2);
-      return;
+      return true;
     }
     g.techniques.interrupt();
+    return false;
+  }
+
+  // The player held by the other side's hands (issue #132): `stun`, the
+  // frames of hitstun left from an enemy's blow, and `reel`, the frames left
+  // reeling from a blow an enemy parried. Either holds every action, as
+  // hitstun and a parry hold an enemy. `combo` is the run of hits it is in,
+  // toward the same cap.
+  stun = 0;
+  reel = 0;
+  readonly combo = { hits: 0, stun: 0 };
+  private starT = 0;
+  get stunned(): boolean { return this.stun > 0 || this.reel > 0; }
+
+  // An enemy's blow landed on the player (src/combat/guard.ts): it holds them
+  // for `frames`, dropping whatever their hands were doing. Once a combo has
+  // dealt FIGHT.comboStunCap frames of stun the player bursts free instead:
+  // pushed out, and blows pass through for FIGHT.burstFrames.
+  hitBy(frames: number, from: THREE.Vector3): void {
+    const g = this.game, me = g.player.position;
+    if (this.combo.stun >= FIGHT.comboStunCap) {
+      this.combo.hits = this.combo.stun = 0;
+      this.stun = 0;
+      this.guard.graceFor(FIGHT.burstFrames);
+      const away = me.clone().sub(from).setY(0);
+      if (away.lengthSq() < 1e-4) away.copy(this.aimDir()).negate();
+      g.player.shove(away.normalize().multiplyScalar(FIGHT.burstKnock));
+      const at = me.clone().add(new THREE.Vector3(0, 1.1, 0));
+      g.vfx.ring(at, 0xf3eee4, 0.3, 2.2, 0.35, UP, 0.9);
+      g.vfx.ring(at, INK, 0.2, 1.6, 0.25, UP, 0.8);
+      return;
+    }
+    this.stun = Math.max(this.stun, frames);
+    this.combo.hits++;
+    this.combo.stun += frames;
+    this.queued = null;
+    this.cancel();
+    g.player.moveLock = Math.max(g.player.moveLock, frames / FIGHT.hz);
+  }
+
+  // An enemy parried the player's blow (src/combat/defence.ts), or another
+  // player did online: the blow ends and the player reels, open, for
+  // FIGHT.parryStunOnAttacker frames, stars turning over the head.
+  parriedBy(_by: Enemy | null): void {
+    const g = this.game;
+    this.cancel();
+    this.queued = null;
+    if (g.techniques.casting) g.techniques.interrupt();
+    this.reel = FIGHT.parryStunOnAttacker;
+    this.starT = 0;
+    g.player.moveLock = Math.max(g.player.moveLock, this.reel / FIGHT.hz);
+    g.avatar.playOneShot('Hit_Head');
+  }
+
+  // The player's move as `e` sees it coming (src/combat/defence.ts): a blow
+  // whose cone, a little long, reaches the body, or a cast winding up with the
+  // body in front within its reach. Null when nothing is coming at it.
+  threatTo(e: Enemy): { id: object; since: number; impact: number; heavy: boolean } | null {
+    const b = this.blow;
+    if (b) {
+      if (b.frame >= b.tm.startup + b.tm.active || !this.inCone(e, b.def, b.dir, 0.8)) return null;
+      return { id: b, since: this.tick - b.frame, impact: this.tick + Math.max(0, b.tm.startup - b.frame), heavy: b.def.kind === 'heavy' };
+    }
+    const c = this.game.techniques.current, me = this.game.player.position;
+    if (!c || c.fired || c.held) return null;
+    const to = e.position.clone().sub(me).setY(0), d = to.length();
+    if (d > 9 || (d > 0.5 && to.normalize().dot(this.aimDir()) < 0.5)) return null;
+    return { id: c, since: this.tick - Math.round(c.t * FIGHT.hz), impact: this.tick + Math.max(0, Math.round((c.impactAt - c.t) * FIGHT.hz)), heavy: true };
   }
 
   // Whether the hands are free for a blow, but for the player's own move,
   // which a cancel can end.
   private free(): boolean {
     const g = this.game;
-    return !g.cutscenes.active && !g.techniques.signing && !g.aura.pushing && !g.aura.clash.active && !g.net?.downed;
+    return !g.cutscenes.active && !g.techniques.signing && !g.aura.pushing && !g.aura.clash.active && !g.net?.downed && !this.stunned;
   }
 
   // The player's own move: the blow in flight, or a Technique cast. A held
@@ -283,7 +355,7 @@ export class Fight {
     if (this.blow) this.flare();
     this.present(g.clock.raw);
     // The guard has the feet's pace and the dash for the next frame.
-    g.player.canDash = this.guard.canDash;
+    g.player.canDash = this.guard.canDash && !this.stunned;
     g.player.guardScale = this.guard.up ? FIGHT.guardWalk : 1;
     this.guard.present(g.clock.raw);
   }
@@ -297,6 +369,9 @@ export class Fight {
     if (!this.blow && this.chainLeft > 0) this.chainLeft--;
     if (this.loan && --this.loan.left <= 0) this.loan = null;
     if (this.dashLeft > 0) this.dashLeft--;
+    if (this.reel > 0) this.reel--;
+    if (this.stun > 0) this.stun--;
+    else if (this.combo.hits) this.combo.hits = this.combo.stun = 0;
     const o = this.own();
     // Z in a windup takes the move back; Z once it is out cancels it.
     const windup = o && !o.active ? () => { if (this.blow) this.cancel(); else t.interrupt(); } : null;
@@ -428,9 +503,27 @@ export class Fight {
     for (const e of g.targets()) {
       if (b.hit.has(e) || !this.inCone(e, b.def, b.dir) || g.aura.clash.involves(e)) continue;
       b.hit.add(e);
+      // The body's own hands have their say first (issue #132): a dodge, a parry or a guard.
+      const out = e.defence?.take(b.def.damage, g.player.position, e.center().lerp(this.fist(b.def.hand), 0.35), b.def.kind === 'heavy') ?? null;
+      if (out) { this.guarded(b, e, f, out); if (this.blow !== b) return; continue; }
       this.connect(b, e, f);
       if (this.blow !== b) return;
     }
+  }
+
+  // A blow the body dodged, parried or guarded: it counts as connected for
+  // the chain and the cancels if it met the guard, and a blocked blow fills
+  // the attacker's meter. A parry has already ended it (parriedBy).
+  private guarded(b: Blow, e: Enemy, f: number, out: StrikeOutcome): void {
+    const g = this.game;
+    if (out === 'blocked' || out === 'broken') {
+      b.blocked = true;
+      g.aura.gain(b.def.damage * FIGHT.meterGainBlocked, 'blocked');
+      g.player.shove(b.dir.clone().multiplyScalar(-1.2));
+    }
+    const line: BlowLog = { blow: b.def.name, target: e.key, amount: 0, aura: 0, t: g.clock.time, tick: this.tick, frame: f, scale: 1, stun: 0, hits: e.combo.hits, burst: false, adv: null, counter: false, guard: out };
+    this.log.push(line);
+    if (this.log.length > 64) this.log.shift();
   }
 
   private connect(b: Blow, e: Enemy, f: number): void {
@@ -444,9 +537,10 @@ export class Fight {
     if (opener) gd.counterLeft = 0;
     const scale = counter ? FIGHT.parryPunishDamage : comboScale(e.combo.hits);
     const burst = e.combo.stun >= FIGHT.comboStunCap;
-    // A light blow does not stop a committed wind-up; a boss runs on its posture.
-    const stun = burst || e.isBoss || (def.kind === 'light' && e.committedWindup) ? 0 : stunOf(def);
-    const amount = def.damage * scale * (e.isBoss ? FIGHT.bossShare : 1) * (1 + FIGHT.aura.layer * layer);
+    // A light blow does not stop a committed wind-up, nor the first in a cast's windup (its armour).
+    const armoured = def.kind === 'light' && (e.committedWindup || e.castArmour());
+    const stun = burst || armoured ? 0 : stunOf(def);
+    const amount = def.damage * scale * (1 + FIGHT.aura.layer * layer);
     const fist = this.fist(def.hand);
     const contact = e.center().lerp(fist, 0.35);
     const hits = e.combo.hits;
@@ -500,6 +594,8 @@ export class Fight {
   // colour while it runs (the dodge's are pale), and in first person the fists flare.
   private present(dt: number): void {
     const g = this.game;
+    // Reeling from a parry: stars turn over the head.
+    if (this.reel > 0 && (this.starT -= dt) <= 0) { this.starT = 0.07; stars(g, g.player.position.clone().add(new THREE.Vector3(0, 2.05, 0)), g.clock.time); }
     if (this.dashLeft <= 0) return;
     const color = g.aura.colorOf(null);
     if (g.cam.isFirst) g.hands.flare(color, 0.6);
@@ -555,11 +651,12 @@ export class Fight {
   // Whether a body stands in the blow's cone: within its reach of the body's
   // edge, and within its arc of the aim (widened by the body's own width).
   // A body bursting free is out of reach of bare hands.
-  private inCone(e: Enemy, def: MoveDef, dir: THREE.Vector3): boolean {
+  // `long` reaches that much further, for a body seeing the blow come.
+  private inCone(e: Enemy, def: MoveDef, dir: THREE.Vector3, long = 0): boolean {
     const me = this.game.player.position;
     if (!e.alive || e.disposed || e.evade > 0 || Math.abs(e.position.y - me.y) > 1.6) return false;
     const dx = e.position.x - me.x, dz = e.position.z - me.z, d = Math.hypot(dx, dz);
-    if (d - FIGHT.body > def.reach) return false;
+    if (d - FIGHT.body > def.reach + long + (long > 0 ? Math.max(0, def.step) : 0)) return false;
     if (d < 0.05) return true;
     return Math.acos(THREE.MathUtils.clamp((dx * dir.x + dz * dir.z) / d, -1, 1)) <= def.arc + Math.atan(FIGHT.body / d);
   }

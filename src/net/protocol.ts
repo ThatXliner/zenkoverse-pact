@@ -115,6 +115,8 @@ export type ClientMsg =
   | { type: 'blow'; ct: number; n: number; dir: Vec3 }
   | ({ type: 'hit'; seq: number; target: number; amount: number } & HitOpts)
   | { type: 'resolve'; hit: number; taken: number }
+  // This player's guard parried the bare-hand blow of the pending hit `hit`: its thrower reels.
+  | { type: 'parried'; hit: number }
   | { type: 'self'; amount: number }
   | { type: 'status'; target: number; frozen: number; slow: number }
   | { type: 'ping'; t: number }
@@ -153,6 +155,8 @@ export type ServerMsg =
   | { type: 'fx'; id: number; ct: number; calls: FxCall[] }
   | { type: 'blow'; id: number; ct: number; n: number; dir: Vec3 }
   | ({ type: 'struck'; hit: number; by: number; amount: number } & HitOpts)
+  // Player `by` parried this player's bare-hand blow.
+  | { type: 'parried'; by: number }
   | { type: 'hp'; id: number; hp: number; by: number | null; amount: number }
   | { type: 'down'; id: number; by: number | null }
   | { type: 'respawn'; id: number; p: Vec3; hp: number }

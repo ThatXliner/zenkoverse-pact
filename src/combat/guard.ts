@@ -28,7 +28,10 @@ export type GuardState =
 // An enemy's blow reaching the player: from where, for how much, a slam or
 // not, and who threw it (null for one with no body behind it, like the
 // Master's echo).
-export interface Strike { from: THREE.Vector3; damage: number; heavy: boolean; by: Enemy | null }
+// `hitstun` is the frames it holds the player when it lands (issue #132),
+// already scaled; `pvp` marks another player's blow, whose damage the server
+// applies (src/net/net.ts), with `melee` and `pierce` as hurtPlayer reads them.
+export interface Strike { from: THREE.Vector3; damage: number; heavy: boolean; by: Enemy | null; hitstun?: number; pvp?: { melee: boolean; pierce: boolean; cutscene: boolean; hit: number } }
 export type StrikeOutcome = 'evaded' | 'parried' | 'blocked' | 'broken' | 'hit';
 
 // What happened, for the checks: each strike's outcome and each parry that
@@ -161,6 +164,9 @@ export class Guard {
     }
   }
 
+  // Blows pass through for `frames` (the combo cap's burst).
+  graceFor(frames: number): void { this.grace = Math.max(this.grace, frames); }
+
   // Whether a blow from `from` meets the guard: within the arc either side of the aim.
   front(from: THREE.Vector3): boolean {
     const me = this.game.player.position, aim = this.game.fight.aimDir();
@@ -193,8 +199,11 @@ export class Guard {
     // It lands: a guard caught from behind, or mid-whiff, comes down.
     if (this.state.kind === 'up' || this.state.kind === 'parry') this.state = { kind: 'down' };
     this.note('hit', frame, s.by, front);
-    const dealt = g.combat.hurtPlayer(s.damage, { from: s.from, kinetic: true });
-    if (dealt > 0) g.fight.castStruck(s.heavy);
+    const dealt = s.pvp
+      ? g.combat.hurtPlayer(s.damage, { from: s.from, kinetic: !s.pvp.melee, pvp: true, melee: s.pvp.melee, pierce: s.pvp.pierce, cutscene: s.pvp.cutscene })
+      : g.combat.hurtPlayer(s.damage, { from: s.from, kinetic: true });
+    // A cast's windup may take it on its armour; otherwise it holds the player for its frames.
+    if (dealt > 0) { const armoured = g.fight.castStruck(s.heavy); if (!armoured && s.hitstun) g.fight.hitBy(s.hitstun, s.from); }
     return { outcome: 'hit', dealt };
   }
 
@@ -205,13 +214,15 @@ export class Guard {
 
   // The tap met the blow: the attacker reels open, the parrier is free at once
   // and untouchable a moment, and their next hit on it opens a counter.
+  // Another player, whose screen holds their body, is told to reel there.
   private parried(s: Strike): void {
     const g = this.game, me = g.player.position;
     this.state = { kind: 'down' };
     this.grace = FIGHT.parryGraceFrames;
     g.aura.gain(FIGHT.parryMeterGain, 'parry');
     const at = me.clone().add(new THREE.Vector3(0, 1.25, 0)).lerp(s.from.clone().setY(me.y + 1.25), 0.3);
-    if (s.by) {
+    if (s.pvp) { g.net?.parried(s.pvp.hit); if (s.by) { this.counterOn = s.by; this.counterLeft = FIGHT.parryCounterFrames; } }
+    else if (s.by) {
       const push = s.by.position.clone().sub(me).setY(0);
       s.by.parried(FIGHT.parryStunOnAttacker, push.lengthSq() > 1e-4 ? push.normalize().multiplyScalar(2.5) : push);
       this.counterOn = s.by;

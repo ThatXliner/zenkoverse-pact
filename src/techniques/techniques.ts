@@ -464,8 +464,8 @@ export class Techniques {
 
     if (!g.cutscenes.active && inp.enabled) {
       if (inp.hit('fullsign')) this.beginSign();
-      // A parry's whiff, a blockstun or a broken guard holds the hands (src/combat/guard.ts).
-      if (!this.signing && !g.aura.pushing && !g.fight.guard.locked) {
+      // A parry's whiff, a blockstun or a broken guard holds the hands (src/combat/guard.ts), and so do hitstun and a parried reel.
+      if (!this.signing && !g.aura.pushing && !g.fight.guard.locked && !g.fight.stunned) {
         for (const s of KEY_SLOTS) if (inp.hit(s)) this.press(s);
         if (inp.hit('tool') && !this.cast_) this.tool.use(this.def);
         this.runPrograms();

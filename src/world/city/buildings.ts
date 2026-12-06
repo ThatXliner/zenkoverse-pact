@@ -534,11 +534,20 @@ function bicycle(k: CityKit, fr: Frame, t: number, off: number): void {
 
 // ------------------------------------------------------------ the bath house
 // A sentō: a broad tiled roof with a gabled porch, a navy noren at the door,
-// and its tall chimney, which the whole ward can see.
+// and its tall chimney, which the whole ward can see. The steam inside keeps
+// its tiled walls wet, streaked where the damp runs down them: skin slides
+// on them (Friction's soles skid down).
 function sento(k: CityKit, b: Building, group: string, tileMat: THREE.Material, signs: SignAtlas): void {
   const o = { group };
   const { x0, x1, z0, z1, h } = b;
-  k.span(b.color, x0, x1, 0, h, z0, z1, { ...o, surface: 'stone' });
+  k.span(b.color, x0, x1, 0, h, z0, z1, { ...o, surface: 'wet' });
+  for (const f of ['e', 'w', 'n'] as Face[]) {
+    const fr = frame(b, f);
+    for (let t = 0.9, i = 0; t < fr.len - 0.6; t += 1.3 + (i % 3) * 0.45, i++) {
+      const len = 1.4 + ((i * 7) % 5) * 0.55;
+      onFace(k, fr, 0xc3cfd4, t, h - 0.3 - len / 2, 0.02, 0.05, len, 0.02, o);
+    }
+  }
   k.span(INK.woodDark, x0 - 0.05, x1 + 0.05, 0, 1.2, z0 - 0.05, z1 + 0.05, { ...o, collide: false });
   k.span(0x8fb0bf, x0 - 0.04, x1 + 0.04, 1.2, 1.5, z0 - 0.04, z1 + 0.04, { ...o, collide: false });
   const fr = frame(b, 's');

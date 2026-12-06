@@ -199,7 +199,14 @@ async function walkTutorial(tech) {
       await aimAtDummy(); await click();
       await wait(900);
     }),
-    'friction.slip': (id) => until(id, async () => { const [x, , z] = await me(); await want('KeyW', true); await wait(500); await aimAhead(); await click('right'); await wait(700); await release(); await walkTo(x, z, 1, 2000); }),
+    'friction.slip': (id) => until(id, async () => { const [x, , z] = await me(); await want('KeyW', true); await wait(500); await aimAhead(); await click('right', 600); await wait(300); await release(); await walkTo(x, z, 1, 2000); }),
+    // Run west at the wall by the beacon, hold on up it, then kick off.
+    'friction.climb': (id) => until(id, async () => {
+      const s = await G(() => window.game.game.nav.target.value?.position.toArray());
+      if (s) await walkTo(s[0] + 2.5, s[2], 0.6);
+      await want('KeyA', true); await wait(2500);
+      await press('Space'); await wait(800); await release();
+    }),
     'dark.seal': (id) => until(id, async () => {
       const c = await G(() => { const G = window.game.game, p = G.player.position; return G.props.instances.filter((q) => q.key === 'crate').sort((a, b) => a.mesh.position.distanceTo(p) - b.mesh.position.distanceTo(p))[0]?.mesh.position.toArray(); });
       if (c) await aimAt(c, 0);

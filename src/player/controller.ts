@@ -24,10 +24,10 @@ const STEP_DOWN = 0.36;
 // How the body holds what it touches. Ordinary footing is `walk`. A
 // Technique that changes the skin's grip sets it each frame (Friction):
 // `slide`, the soles let go, so the body keeps its speed, the keys only lean
-// it round at `steer` radians a second and the floor drags `drag` of the
-// speed away each second; `plant`, it stops dead and a shove does not move
-// it; `cling`, the palms hold a wall and the body moves at `climb` (m/s, in
-// the world) with nothing pulling it down.
+// it round at `steer` radians a second and the floor (or the air) drags
+// `drag` of the speed away each second; `plant`, it stops dead and a shove
+// does not move it; `cling`, the skin holds a wall or a ceiling and the body
+// moves at `climb` (m/s, in the world) with nothing pulling it down.
 export type Footing =
   | { kind: 'walk' }
   | { kind: 'slide'; steer: number; drag: number }
@@ -136,7 +136,7 @@ export class PlayerController {
     // pivot takes a beat longer than starting from a standstill.
     const reversing = wish.lengthSq() > 0.01 && planar.lengthSq() > 2.5 * 2.5 && planar.dot(wish) < -0.3 * planar.length() * wish.length();
     const accel = this.grounded ? (reversing ? 12 : 22) : 7;
-    if (footing.kind === 'slide' && this.grounded) this.glide(planar, wish, footing.steer, footing.drag, dt);
+    if (footing.kind === 'slide') this.glide(planar, wish, footing.steer, footing.drag, dt);
     else {
       const target = wish.multiplyScalar(targetSpeed);
       planar.lerp(target, 1 - Math.exp(-accel * dt));
@@ -207,7 +207,7 @@ export class PlayerController {
     } else if (out.y < move.y - 1e-4 && this.velocity.y > 0) {
       this.velocity.y = 0;
     }
-    if (blockedH && wish.lengthSq() > 0.1 && !locked) this.tryMantle(wish.clone().normalize());
+    if (blockedH && wish.lengthSq() > 0.1 && !locked && footing.kind !== 'cling') this.tryMantle(wish.clone().normalize());
 
     this.body.setNextKinematicTranslation({ x: this.position.x, y: this.position.y + PLAYER_HEIGHT / 2, z: this.position.z });
 
@@ -269,10 +269,18 @@ export class PlayerController {
     if (rise < 0.5 || rise > 1.45) return;
     const head = this.physics.castRay(hit.point.clone().add(new THREE.Vector3(0, 0.1, 0)), new THREE.Vector3(0, 1, 0), PLAYER_HEIGHT, GROUP_WORLD, this.body);
     if (head) return;
+    this.vault(hit.point.clone().addScaledVector(forward, 0.15));
+  }
+
+  // Up and over onto `to` (feet), on the mantle's arc, through whatever is
+  // between: the caller has found the way clear.
+  vault(to: THREE.Vector3): void {
     this.mantleFrom.copy(this.position);
-    this.mantleTo.copy(hit.point).addScaledVector(forward, 0.15);
+    this.mantleTo.copy(to);
     this.mantleT = 1;
   }
+
+  get vaulting(): boolean { return this.mantleT > 0; }
 
   // Techniques use this for displacement: moves the body and keeps controller state coherent.
   displace(delta: THREE.Vector3): void {

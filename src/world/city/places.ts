@@ -72,7 +72,8 @@ export function* buildPlaces(k: CityKit, signs: SignAtlas): Generator<void, Plac
   const V = RAIL;
   const vx = 90;
   for (const [x0, x1] of [[-vx, STATION.x0], [STATION.x1, vx]] as const) {
-    k.span(CONCRETE, x0, x1, 0, V.deckY, V.z0, V.z1, { surface: 'stone' });
+    // Grimed with brake dust: skin finds no grip on it (Friction).
+    k.span(CONCRETE, x0, x1, 0, V.deckY, V.z0, V.z1, { surface: 'dust' });
     k.span(CONCRETE_DARK, x0, x1, V.deckY - 0.8, V.deckY, V.z1, V.z1 + 0.2, { collide: false });
     k.span(CONCRETE, x0, x1, V.deckY, V.deckY + 1.1, V.z1 - 0.3, V.z1, {});
   }

@@ -263,11 +263,6 @@ export const CUES = {
   'friction.climb': net([R('cloth_rustle', 0.3, { pitch: 1.2, vary: 0.1 }), R('squeak', 0.3, { pitch: 1.2, len: 0.15 }), R('punch_body', 0.15, { pitch: 1.5 })], { every: 0.12 }),
   'friction.kick': net([R('punch', 0.3, { pitch: 0.9 }), R('swing', 0.25), R('cloth_swish', 0.2, { pitch: 1.1 }), Y('thud', { f: 100, dur: 0.12 }, { gain: 0.18 })]),
   'friction.rail': net([R('wood_run', 0.84, { pitch: 1.1 }), R('squeak', 0.48, { pitch: 1.3, len: 0.15 }), Y('thud', { f: 130, dur: 0.08 }, { gain: 0.36 })], { every: 0.06 }),
-  'friction.max.cast': sfx([R('squeak', 0.4, { pitch: 0.8 }), Y('riser', { dur: 1.2, f0: 140, f1: 2000, tone: 0.35 }, { gain: 0.4 }), Y('squeak', { f: 700, glide: 2600, dur: 1.1, rate: 30, q: 4 }, { gain: 0.06 })]),
-  'friction.max.charge': sfx([R('cloth_swish', 0.5, { pitch: 0.7 }), R('squeak', 0.4, { pitch: 0.9, at: 0.5 }), Y('riser', { dur: 1.0, f0: 120, f1: 2600, tone: 0.4 }, { gain: 0.4 }), Y('squeak', { f: 600, glide: 3000, dur: 1.0, rate: 24, q: 4 }, { gain: 0.08 })], { duck: 0.6 }),
-  'friction.max.inhale': sfx([R('squeak', 0.6, { pitch: 1.2 }), R('cloth_swish', 0.6, { pitch: 0.6 }), Y('inhale', { dur: 0.4, f1: 5000 }, { gain: 0.3 })]),
-  'friction.max.blow': sfx([R('punch', 0.84, { pitch: 0.6 }), R('impact_deep', 0.67), R('debris', 0.42), Y('crack', { dur: 0.1, hp: 1200 }, { gain: 0.5 }), Y('boom', { f0: 100, f1: 30, dur: 1.5 }, { gain: 0.76 }), Y('whoosh', { dur: 0.9, f0: 120, f1: 900, peak: 0.2 }, { gain: 0.38 })], { wet: 0.55, duck: 1 }),
-  'friction.max.tail': net([R('stone_scrape', 0.7, { pitch: 0.8 }), Y('whoosh', { dur: 1.2, f0: 2600, f1: 3400, peak: 0.15, q: 0.5 }, { gain: 0.35 }), Y('rumble', { dur: 1.2, lp: 500 }, { gain: 0.58 }), Y('squeak', { f: 1100, glide: 500, dur: 0.9, rate: 34 }, { gain: 0.12 })], { wet: 0.45 }),
 
   // ------------------------------------------------------------ Fuel: vapour laid, herded, and lit by something else
   'fuel.cast': net([R('cloth_rustle', 0.25, { pitch: 0.95 }), R('gas_loop', 0.32, { len: 0.4 }), Y('vent', { dur: 0.35, f: 700, glide: 1400, attack: 0.12 }, { gain: 0.13 })]),

@@ -53,10 +53,11 @@ export interface PlayerState {
   e?: number;
   // How hot the body shows, 0..1 (Heat's flush, src/character/avatar.ts `heat`).
   h?: number;
-  // The body's kit pose, as STATE_FLAG bits: crouched in a glide, holding a held Ability.
+  // The body's kit pose, as STATE_FLAG bits: crouched in a glide, holding a
+  // held Ability, on a wall (and running on it), arms pinning a body or hanging from a ceiling.
   k?: number;
 }
-export const STATE_FLAG = { glide: 1, holding: 2 } as const;
+export const STATE_FLAG = { glide: 1, holding: 2, wall: 4, run: 8, pin: 16, hang: 32, press: 64 } as const;
 
 // What everyone knows about a player in the room. The server owns hp, down,
 // kills and downs.

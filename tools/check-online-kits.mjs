@@ -9,8 +9,9 @@
 //   Tension: the lines B has standing are drawn on A and C, end to end where
 //   B's own screen has them; a crate A sets on fire under one of them burns
 //   it through on B's screen, and C sees it go;
-//   Friction: C sees A crouch into a Slip's glide, play Open Hand's own
-//   gesture and let it go when the key comes up, and Railstep's;
+//   Friction: C sees A crouch into a held Slip's glide, play Open Hand's own
+//   gesture and let it go when the key comes up, and run up a wall and
+//   cling to it;
 //   Electro: while A holds the right button, C sees A's line from A's hand
 //   to B and B takes it, and it goes when A lets go; the charge A's line
 //   leaves in a pot crackles on C's screen, and the line held into the pond
@@ -222,7 +223,8 @@ console.log('\nFriction: the glide and its own gestures');
   await stand(C, [0, 0, 8], [0, 0, 3], -0.2);
   await stand(B, [-3, 0, -4], null);
   await wait(400);
-  await ready(A); await cast(A, 'secondary');
+  await ready(A);
+  await A.page.mouse.move(640, 420); await A.page.mouse.down({ button: 'right' });
   const glide = await until(() => remote(C, A, (r) => ({ glide: r.avatar.glide, speed: Math.hypot(r.velocity.x, r.velocity.z) })), (v) => v.glide && v.speed > 4);
   check(glide.glide && glide.speed > 4, `C sees A crouch into the glide (${glide.speed.toFixed(1)} m/s)`);
   shots.push(await shot(C, 'friction-glide-c'));
@@ -233,16 +235,26 @@ console.log('\nFriction: the glide and its own gestures');
   await wait(500);
   check(await remote(C, A, (r) => r.avatar.performing && !r.avatar.glide), 'C sees A hold it while the key is down, out of the glide');
   shots.push(await shot(C, 'friction-open-hand-c'));
+  await A.page.mouse.up({ button: 'right' });
   await A.page.keyboard.up('Digit1');
   const let_ = await until(() => remote(C, A, (r) => r.avatar.performing), (p) => !p, 2000);
   check(!let_, 'and let it go when the key comes up');
   await wait(400);
+  // A runs at the west wall and keeps going: C sees the body go up it, the
+  // soles running on the face and then clinging.
+  await stand(A, [-14, 0, 6], [-24, 0, 6], 0.05);
+  await stand(C, [-14, 0, 12], [-22, 1.5, 6], 0.1);
   await ready(A);
-  await A.page.keyboard.down('Digit2'); await wait(60); await A.page.keyboard.up('Digit2');
-  const rail = await until(() => remote(C, A, (r) => ({ key: r.gestureKey, pose: r.avatar.gesture.clock.gesture?.keys?.map((k) => k.right) ?? [] })), (v) => v.key === 'railstep');
-  check(rail.key === 'railstep' && rail.pose.includes('skateFwd'), `C sees Railstep's own gesture, the arms swinging to the strides (${rail.key}: ${rail.pose.join(', ')})`);
-  await wait(250);
-  shots.push(await shot(C, 'friction-railstep-c'));
+  await A.page.keyboard.down('KeyW');
+  const ran = await until(() => remote(C, A, (r) => ({ wall: r.avatar.wall, y: r.position.y })), (v) => !!v.wall?.run && v.y > 0.5);
+  check(!!ran.wall?.run, `C sees A run up the wall (${ran.y.toFixed(2)} m up)`);
+  const clung = await until(() => remote(C, A, (r) => ({ wall: r.avatar.wall, y: r.position.y, hands: r.avatar.performing })), (v) => !!v.wall && !v.wall.run && v.y > 1.5, 5000);
+  check(!!clung.wall && !clung.wall.run && clung.y > 1.5 && clung.hands, `and cling to it ${clung.y.toFixed(2)} m up, palms on the face`);
+  shots.push(await shot(C, 'friction-wall-c'));
+  await A.page.keyboard.up('KeyW');
+  await A.page.keyboard.press('Space');
+  const off = await until(() => remote(C, A, (r) => r.avatar.wall), (w) => !w, 2000);
+  check(!off, 'and leave it when A kicks off');
 }
 
 // ------------------------------------------------------------------ Electro

@@ -229,7 +229,10 @@ export class RemotePlayer extends Enemy {
       // Their kit's pose: crouched low in a glide, and a held Ability's
       // gesture let go when their key comes up (a sender without the flags
       // keeps it until their next gesture, as before).
-      this.avatar.glide = !!((s.k ?? 0) & STATE_FLAG.glide);
+      const k = s.k ?? 0;
+      this.avatar.glide = !!(k & STATE_FLAG.glide);
+      this.avatar.wall = k & STATE_FLAG.wall ? { run: !!(k & STATE_FLAG.run) } : null;
+      this.avatar.hands = k & STATE_FLAG.pin ? 'pin' : k & STATE_FLAG.press ? 'press' : k & STATE_FLAG.hang ? 'hang' : null;
       if (this.held && s.k !== undefined && !(s.k & STATE_FLAG.holding) && now - this.held.at > 250) { this.avatar.release(this.held.gesture); this.held = null; }
       // In a Maximum Output's cutscene: the two in it glow for everyone
       // watching, but not in the cutscene's own close-ups.

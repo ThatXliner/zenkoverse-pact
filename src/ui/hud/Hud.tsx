@@ -169,7 +169,7 @@ function Abilities({ game }: { game: Game }) {
         <VaultSlot />
       </div>
       <div class="mains">
-        {MAIN_SLOTS.map((s) => { const r = cooldownOf(s, slots[s].kind, cd); return <Ability key={s} slot={s} label={slots[s]} glyph={glyphs[slots[s].kind!]} cd={r.cd} ready={r.ready} />; })}
+        {MAIN_SLOTS.filter((s) => !slots[s].empty).map((s) => { const r = cooldownOf(s, slots[s].kind, cd); return <Ability key={s} slot={s} label={slots[s]} glyph={glyphs[slots[s].kind!]} cd={r.cd} ready={r.ready} />; })}
       </div>
     </div>
   );

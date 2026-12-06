@@ -314,7 +314,8 @@ if (run('style')) {
       for (const f of [10, 22]) { await step(f === 10 ? 10 : 12); await shot('style', `${t}-${view}-secondary-f${f}`); }
       await api((g) => g.hold('secondary', false));
       await step(50);
-      await playMax(`${t}-${view}-max`, (g, id) => g.cutscene(id), `max-${t}`);
+      // A Technique without a Maximum Output (Friction) has no cutscene to play.
+      if ((await api((g) => g.cutscenes().ids)).includes(`max-${t}`)) await playMax(`${t}-${view}-max`, (g, id) => g.cutscene(id), `max-${t}`);
     }
   }
   for (const [enc, id] of [['ancient', 'boss-ancient'], ['kuroda', 'boss-kuroda']].filter(([e]) => STYLE_TECHS.includes(e))) {

@@ -274,7 +274,8 @@ for (const [where, want] of [[[0, 0.6, -12], 'step.wood'], [[0, 0.6, 4], 'step.s
 }
 
 console.log('every Technique: casts, Maximum Output');
-const techs = (await api((g) => g.cutscenes().ids)).filter((id) => id.startsWith('max-')).map((id) => id.slice(4));
+const techs = await api((g) => g.techniques());
+const maxes = await api((g) => g.cutscenes().ids);
 for (const t of techs) {
   await api((g, id) => { g.technique(id); g.teleport('courtyard'); g.game.techniques.resource = 100; }, t);
   const audio = await api((g) => ({ ...g.game.techniques.def.audio }));
@@ -286,6 +287,8 @@ for (const t of techs) {
     const log = await cues();
     check(log.includes(audio[slot]), `${t} ${slot}: ${audio[slot]} (${log.filter((c) => c.startsWith(t + '.')).join(', ')})`);
   }
+  // A Technique without a Maximum Output (Friction) has none to hear.
+  if (!maxes.includes(`max-${t}`)) continue;
   await clear();
   await api((g, id) => g.cutscene(`max-${id}`), t);
   await page.waitForFunction(() => !window.game.cutscenes().active, null, { timeout: 15000 }).catch(() => undefined);

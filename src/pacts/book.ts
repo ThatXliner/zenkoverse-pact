@@ -28,10 +28,11 @@ export class PactBook {
   technique: TechniqueId = 'recoil';
   encounters = 0;
   private catalogue = new Map<TechniqueId, Pact[]>();
+  private shapes = new Map<TechniqueId, ReadonlySet<string>>();
 
   constructor() { this.load(); }
 
-  registerCatalogue(id: TechniqueId, pacts: Pact[]): void { this.catalogue.set(id, pacts); this.seed(); }
+  registerCatalogue(id: TechniqueId, pacts: Pact[], shapes: readonly string[]): void { this.catalogue.set(id, pacts); this.shapes.set(id, new Set(shapes)); this.seed(); }
   setTechnique(id: TechniqueId): void { this.technique = id; this.preview.value = null; this.seed(); }
 
   isCatalogue(id: string): boolean { return [...this.catalogue.values()].some((list) => list.some((p) => p.id === id)); }
@@ -40,6 +41,7 @@ export class PactBook {
   private seed(): void {
     const cat = this.catalogue.get(this.technique) ?? [];
     if (!cat.length) return;
+    this.retire();
     const have = new Set(this.inscribed.value.map((p) => p.id));
     const add = cat.filter((p) => !have.has(p.id)).map((p) => ({ ...structuredClone(p), inscribed: true, inscribedAt: this.encounters }));
     if (add.length) this.inscribed.value = [...this.inscribed.value, ...add];
@@ -53,6 +55,20 @@ export class PactBook {
       if (home) this.bind(home, p.id);
     }
     this.persist();
+  }
+
+  // A Pact whose shape its Technique no longer has (Friction's Railstep and
+  // Absolute Traction) leaves the book, and its key with it.
+  private retire(): void {
+    const shapes = this.shapes.get(this.technique);
+    if (!shapes) return;
+    const gone = (p: Pact) => p.technique === this.technique && !shapes.has(p.grant.shape);
+    const ids = new Set([...this.inscribed.value, ...this.drafts.value].filter(gone).map((p) => p.id));
+    if (!ids.size) return;
+    this.inscribed.value = this.inscribed.value.filter((p) => !ids.has(p.id));
+    this.drafts.value = this.drafts.value.filter((p) => !ids.has(p.id));
+    const row = Object.fromEntries(Object.entries(this.bindings.value[this.technique] ?? {}).filter(([, id]) => !id || !ids.has(id)));
+    this.bindings.value = { ...this.bindings.value, [this.technique]: row };
   }
 
   binding(slot: AbilitySlot): string | null | undefined { return this.bindings.value[this.technique]?.[slot]; }

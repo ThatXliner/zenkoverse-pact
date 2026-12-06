@@ -47,7 +47,8 @@ export interface TechniqueKit {
   parameters: Param[];
   // A `held` shape runs while its key is down, whatever Pact grants it, and
   // for at least `held` seconds from its impact, so a tap still reads.
-  shapes: Record<string, { label: string; short: string; kinds: AbilityKind[]; description: string; held?: number }>;
+  // `cooldown` replaces its kind's, for a shape meant to be pressed in rhythm.
+  shapes: Record<string, { label: string; short: string; kinds: AbilityKind[]; description: string; held?: number; cooldown?: number }>;
   behaviors: Record<string, string>;
   catalogue: Pact[];
   // Keyed by kind; a shape may have its own, which it plays instead.
@@ -61,7 +62,10 @@ export interface TechniqueKit {
   // The kit's own corner of the HUD, under its resource, when it keeps
   // something the player must read at a glance (Dark Dimension's storage).
   panel?: FunctionComponent<{ game: Game }>;
-  cutscene: CutsceneDef;
+  // Its Maximum Output, played through the cutscene player. A Technique need
+  // not have one (the wiki: an ultimate is not a slot every Technique must
+  // have); without it Q does nothing and no screen offers a Q move.
+  cutscene?: CutsceneDef;
   // Something ordinary the user carries, on its own key (src/techniques/tool.ts).
   tool?: KitTool;
   effects: {
@@ -70,6 +74,9 @@ export interface TechniqueKit {
     release?(ctx: AbilityContext): void;
     passive?(game: Game, dt: number): void;
     onStruck?(game: Game, amount: number, from: THREE.Vector3): number;
+    // False while the resource must not refill, because the kit is spending
+    // it by the second (Friction's skin on a wall). Refills when unset.
+    refills?(game: Game): boolean;
     // Drops whatever the kit keeps between frames (props held, a stance, a
     // stare), for a new run or a new Technique. Effects in the world belong
     // to Vfx and end with it.
@@ -77,8 +84,10 @@ export interface TechniqueKit {
   };
   // The cue under each kind's wind-up (src/audio/cues.ts), and under any
   // shape's that has one of its own.
-  audio: Record<AbilityKind, CueName> & Partial<Record<string, CueName>>;
+  audio: Record<Exclude<AbilityKind, 'max'>, CueName> & Partial<Record<string, CueName>>;
 }
+
+export const hasMax = (kit: TechniqueKit): kit is TechniqueKit & { cutscene: CutsceneDef } => kit.cutscene !== undefined;
 
 // A carried thing that is not the Technique (Fuel's lighter): no Pact shapes
 // it and it draws on no resource. It plays `gestures[gesture]`, which the

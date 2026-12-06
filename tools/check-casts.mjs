@@ -37,7 +37,7 @@ const step = (n) => api((g, n) => g.step(n, 1 / 60), n);
 await page.goto(`${url}?debug`);
 await page.waitForFunction(() => window.game?.game?.ready, null, { timeout: 180000 });
 await api((g) => g.loop(false));
-const TECHS = (await api((g) => g.cutscenes().ids)).filter((id) => id.startsWith('max-')).map((id) => id.slice(4)).filter((t) => !args.only || args.only.split(',').includes(t));
+const TECHS = (await api((g) => g.techniques())).filter((t) => !args.only || args.only.split(',').includes(t));
 
 // The body as the camera sees it: both hands, the torso line from the pelvis
 // to the neck, and the head, in world metres and in screen pixels. Screen

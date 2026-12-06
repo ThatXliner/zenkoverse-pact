@@ -1450,7 +1450,7 @@ if (args['offline-only'] !== 'true') {
   await A.page.keyboard.press('KeyR');
   const reeled = await reel;
   const gB2 = (await B.api((g) => g.fight())).guard;
-  check(gB2.log.some((l) => l.t === 'parried') && reeled > 0, `B's tap parries A's jab (${gB2.log.at(-1)?.t}) and A reels on A's screen (${reeled} frames left when seen)`);
+  check(gB2.log.some((l) => l.t === 'parried') && reeled > 0, `B's guard, caught in its parry window, parries A's jab (${gB2.log.at(-1)?.t}) and A reels on A's screen (${reeled} frames left when seen)`);
   const errsA = await A.api((g) => g.errors), errsB = await B.api((g) => g.errors);
   for (const e of [...errsA, ...errsB]) errors.push(e);
   await A.page.context().close();

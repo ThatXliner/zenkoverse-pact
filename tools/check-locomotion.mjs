@@ -13,14 +13,18 @@
 // once left a trail of white discs); a landing sinks the hips; and a blow
 // rocks the struck body away from it.
 // Last, the stair as it is played: real held keys in the top-down view, up
-// and down the hall stair. A foot in the air keeps clear of the floor the
-// body stands on, as it does on the flat. The climb once read as a backward
-// shuffle: the foot that had just pushed off was drawn down to the step
-// below it and trailed straight-legged down the stair, its toe dragging up
-// the treads after the body. Then it read as a lunge: the stride was the
-// flat run's, so the trailing leg reached far back nearly straight. On a
-// stair the stride shortens, and the trailing foot comes up under the hips
-// on a folded knee. Going down, the body left the ground at every step's
+// and down the hall stair. A foot in the air keeps clear of the floor under
+// it, as it does on the flat. The climb once read as a backward shuffle: the
+// foot that had just pushed off was drawn down to the step below it and
+// trailed straight-legged down the stair, its toe dragging up the treads
+// after the body. Then it read as a lunge: the stride was the flat run's, so
+// the trailing leg reached far back nearly straight. Then, with the stride
+// shortened and the trailing foot lifted behind the hips on a folded knee,
+// it still read as walking backward: the feet landed nearly under the hips
+// and the leg that folded and rose was the one behind, which is how a body
+// climbing backward steps up. Up a stair the foot now lands ahead of the
+// hips on the step above, and each swing rises highest ahead of the hips,
+// the knee leading. Going down, the body left the ground at every step's
 // edge and fell to the next tread, and the trailing leg stuck straight back
 // up the flight while it fell; it now stays on its feet all the way down.
 // Usage: npm run check:locomotion -- [url] [--url http://localhost:4173/] [--port 4173]
@@ -34,18 +38,20 @@ const FEET_LIMIT = 35;
 // How fast, in m/s, a planted foot may cross the ground. Before the legs
 // planted their feet a start slid at 3.3 and a stop at 0.8.
 const SLIDE_LIMIT = 0.3;
-// The lowest tenth of a foot in the air, in metres above the floor the body
-// stands on, may not drop below this. On the flat it is about 0.19; the
-// shuffling climb hung its trailing foot at -0.23.
+// The lowest tenth of a foot in the air, in metres above the floor under it,
+// may not drop below this. On the flat it is about 0.19.
 const AIR_CLEARANCE = 0.05;
 // On the stair a foot in the air behind the hips, at the 90th percentile, is
-// no further back than this in metres, and its knee folds at least this many
-// degrees at the median. The climb once reached 0.73 m back on a knee bent
-// 58°, a lunge with the leg dragged after it; the descent reached 0.75 m
-// back up the flight, and was off the ground 28 frames in 80. On the flat a
-// run reaches about 0.7 m back.
+// no further back than this in metres. The climb once reached 0.73 m back, a
+// lunge with the leg dragged after it; the descent reached 0.75 m back up the
+// flight, and was off the ground 28 frames in 80. On the flat a run reaches
+// about 0.7 m back.
 const TRAIL_REACH = 0.55;
-const TRAIL_KNEE = 75;
+// Up a stair every foot lands at least this far, in metres, ahead of its hip
+// along the travel, on a floor at least LAND_RISE above the one under the
+// body. The climb that read as walking backward landed 0.10 to 0.17 ahead.
+const LAND_AHEAD = 0.25;
+const LAND_RISE = 0.14;
 const browser = await chromium.launch({ channel: 'chrome', args: ['--use-angle=metal', '--enable-gpu'] });
 const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
 const pageErrors = [];
@@ -237,30 +243,41 @@ for (const [name, at, key] of [['on the flat', [-4, 0, 9], 'KeyW'], ['up the sta
   const run = await page.evaluate(() => {
     const g = window.game, game = g.game, av = game.avatar, V = game.player.position.constructor;
     g.step(30);
-    const lows = [], bends = [], reaches = [];
+    const lows = [], reaches = [], landings = [], peaks = [];
+    // A swing is read from the frame its foot leaves the ground, so one already in the air when the window opens is skipped.
+    const was = [true, true], swing = [undefined, undefined];
     let frames = 0, off = 0;
-    for (let f = 0; f < 80; f++) {
+    for (let f = 0; f < 130; f++) {
       g.step(1);
       const pos = game.player.position, root = pos.y, vel = game.player.velocity;
       const base = Math.max(root, game.physics.standingY(pos.x, pos.z, root) ?? root);
+      const floor = (p) => game.physics.standingY(p.x, p.z, root) ?? base;
       // On the flight itself, between its foot and its head.
       const onStair = pos.z < -3.5 && pos.z > -11;
       if (onStair) { frames++; if (!game.player.grounded) off++; }
       const speed = Math.hypot(vel.x, vel.z) || 1;
       av.legs.forEach((leg, i) => {
-        if (leg.planted) return;
         const s = i ? 'r' : 'l';
-        lows.push(Math.min(av.boneWorld(`foot_${s}`, new V()).y, av.boneWorld(`ball_${s}`, new V()).y) - base);
-        // A foot in the air behind the hips: how far behind, and how far its knee folds.
-        const hip = av.boneWorld(`thigh_${s}`, new V()), knee = av.boneWorld(`calf_${s}`, new V()), ankle = av.boneWorld(`foot_${s}`, new V());
-        const behind = -((ankle.x - hip.x) * vel.x + (ankle.z - hip.z) * vel.z) / speed;
-        if (!onStair || behind < 0.15) return;
-        reaches.push(behind);
-        bends.push((knee.clone().sub(hip).angleTo(ankle.clone().sub(knee)) * 180) / Math.PI);
+        const hip = av.boneWorld(`thigh_${s}`, new V()), ankle = av.boneWorld(`foot_${s}`, new V()), ball = av.boneWorld(`ball_${s}`, new V());
+        // How far the foot is ahead of the hips along the travel, and how high it is over the floor under it.
+        const ahead = ((ankle.x - hip.x) * vel.x + (ankle.z - hip.z) * vel.z) / speed;
+        const clear = Math.min(ankle.y - floor(ankle), ball.y - floor(ball));
+        const landed = leg.planted && !was[i];
+        was[i] = leg.planted;
+        if (landed && onStair) landings.push({ ahead, up: Math.max(floor(ankle), floor(ball)) - (game.physics.standingY(pos.x, pos.z, root) ?? base) });
+        if (leg.planted) {
+          // Where along the swing it was highest over the floor under it.
+          if (swing[i] && onStair) peaks.push(swing[i].ahead);
+          swing[i] = null;
+          return;
+        }
+        lows.push(clear);
+        if (swing[i] === null || (swing[i] && clear > swing[i].clear)) swing[i] = { clear, ahead };
+        if (onStair && ahead < -0.15) reaches.push(-ahead);
       });
     }
-    const at = (xs, q) => { xs.sort((a, b) => a - b); return xs.length ? xs[Math.min(xs.length - 1, Math.floor(xs.length * q))] : NaN; };
-    return { low: at(lows, 0.1), bend: at(bends, 0.5), reach: at(reaches, 0.9), frames, off };
+    const at = (xs, q) => { xs = [...xs].sort((a, b) => a - b); return xs.length ? xs[Math.min(xs.length - 1, Math.floor(xs.length * q))] : NaN; };
+    return { low: at(lows, 0.1), reach: reaches.length ? at(reaches, 0.9) : 0, frames, off, landings, peaks };
   });
   await page.keyboard.up(key);
   airborne.push({ name, ...run });
@@ -286,11 +303,16 @@ report(walkers.some((w) => w.kind.startsWith('enemy')), 'sampled enemies while t
 for (const s of weight.slides) report(s.n >= 5 && s.mean <= SLIDE_LIMIT, `${s.name}: a planted foot stays put (slides ${s.mean.toFixed(2)} m/s over ${s.n} planted frames, limit ${SLIDE_LIMIT})`);
 report(weight.after <= weight.before, `a sprint leaves nothing on the ground (${weight.before} meshes near the ground before, ${weight.after} after)`);
 report(weight.sink >= 0.05, `a landing sinks the hips (${(weight.sink * 100).toFixed(1)} cm)`);
-for (const a of airborne) report(a.low >= AIR_CLEARANCE, `${a.name} (held keys, top-down): a foot in the air keeps clear of the body's floor (lowest tenth ${(a.low * 100).toFixed(0)} cm, at least ${AIR_CLEARANCE * 100})`);
+for (const a of airborne) report(a.low >= AIR_CLEARANCE, `${a.name} (held keys, top-down): a foot in the air keeps clear of the floor under it (lowest tenth ${(a.low * 100).toFixed(0)} cm, at least ${AIR_CLEARANCE * 100})`);
 for (const a of airborne.filter((r) => r.name !== 'on the flat')) {
   report(a.frames >= 30 && a.reach <= TRAIL_REACH, `${a.name} (held keys, top-down): the trailing foot comes through under the body (90th percentile ${(a.reach * 100).toFixed(0)} cm behind the hips over ${a.frames} frames on the flight, at most ${Math.round(TRAIL_REACH * 100)})`);
-  report(a.bend >= TRAIL_KNEE, `${a.name} (held keys, top-down): the trailing knee folds (median ${a.bend.toFixed(0)}°, at least ${TRAIL_KNEE})`);
   report(a.off === 0, `${a.name} (held keys, top-down): the body stays on its feet the length of the flight (${a.off} of ${a.frames} frames off the ground)`);
+}
+{
+  const up = airborne.find((r) => r.name === 'up the stair');
+  const cm = (xs) => xs.map((x) => (x * 100).toFixed(0)).join(', ') || 'none';
+  report(up.landings.length >= 3 && up.landings.every((l) => l.ahead >= LAND_AHEAD && l.up >= LAND_RISE), `up the stair (held keys, top-down): each foot lands ahead of the hips on a step above the body's (${up.landings.length} landings, cm ahead ${cm(up.landings.map((l) => l.ahead))}, at least ${LAND_AHEAD * 100}; cm up ${cm(up.landings.map((l) => l.up))}, at least ${Math.round(LAND_RISE * 100)})`);
+  report(up.peaks.length >= 3 && up.peaks.every((p) => p > 0), `up the stair (held keys, top-down): each swing rises highest ahead of the hips, knee first, not behind them (${up.peaks.length} swings, cm ahead at the top of each ${cm(up.peaks)})`);
 }
 report(weight.rock >= 0.09, `a blow rocks the struck chest away from it, measured at the neck (${(weight.rock * 100).toFixed(1)} cm)`);
 report(pageErrors.length === 0 && debugErrors.length === 0, `no page errors (${[...pageErrors, ...debugErrors].join('; ') || 'none'})`);

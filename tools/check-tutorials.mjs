@@ -224,11 +224,15 @@ async function walkTutorial(tech) {
       await aimAtDummy(); await press('KeyT');
       await wait(2200);
     }),
-    'fuel.kept-lit': (id) => until(id, async () => {
+    'fuel.auto': (id) => until(id, async () => {
+      // On once: a double tap. Then a trail at the dummy, and a walk back out of it.
+      if (!(await G(() => window.game.fuel().hands.auto))) { await press('KeyT'); await wait(120); await press('KeyT'); await wait(300); }
       await toDummy(5);
-      await want('KeyT', true); await wait(500);
-      await aimAtDummy(); await click(); await wait(1500);
-      await release();
+      await click(); await wait(700);
+      const [x, , z] = await me(); const d = await dummy();
+      const away = Math.hypot(x - d[0], z - d[2]) || 1;
+      await walkTo(x + (x - d[0]) / away * 2.2, z + (z - d[2]) / away * 2.2, 0.5, 2500);
+      await wait(1500);
     }),
   };
 

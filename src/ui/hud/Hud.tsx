@@ -280,7 +280,7 @@ function ToolSlot() {
     <div class={`x tool ${t.cd <= 0 && !t.off ? 'ready' : ''} ${t.off ? 'dark' : ''}`} data-slot="tool" title={t.off ?? t.description}>
       <kbd>{keyLabel('tool')}</kbd>
       <div class="box"><span class="glyph">{t.glyph}</span><div class="cool" style={{ height: `${Math.max(0, Math.min(1, t.cd)) * 100}%` }} /></div>
-      <span class="name">{t.name}</span>
+      <span class="name">{t.name}{t.mode && <> · {t.mode}</>}</span>
     </div>
   );
 }

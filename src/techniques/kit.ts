@@ -91,13 +91,11 @@ export interface KitTool {
   gesture: string;
   // Why it cannot be used here and now, or null.
   refuses?(game: Game): string | null;
-  // At the gesture's impact. `held` is true when the key is still down then
-  // and the tool can be kept going (`keep`).
-  use(game: Game, held: boolean): void;
-  // Each frame the key stays down after a held use; false ends it early.
-  keep?(game: Game, dt: number): boolean;
-  // The key is let up, or `keep` ended it, or the run was reset.
-  drop?(game: Game): void;
+  use(game: Game): void;
+  // A double tap on its key, if the tool has a second use.
+  twice?(game: Game): void;
+  // A setting the tool is left in, for the HUD (the lighter on auto), or null.
+  mode?(game: Game): string | null;
 }
 
 export interface AbilityContext {

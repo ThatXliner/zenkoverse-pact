@@ -64,6 +64,8 @@ export const hud = {
   place: placeTitle,
   // A run is arriving: the camera glides down from the title and the HUD's edges wait for it to land.
   arriving: signal(false),
+  // A scene is over and about to turn its page (the rooftop trial won or lost): the HUD's edges step back.
+  ending: signal(false),
 };
 // How long the camera takes to come down from the title's orbit into the player's view.
 const ARRIVE_SECONDS = 1.8;
@@ -396,7 +398,7 @@ export class Game {
     // Online, menus are overlays: the shared world keeps running under them.
     const dt = worldRuns.value || this.net ? this.clock.dt : 0;
     const raw = this.clock.raw;
-    this.input.enabled = !uiBlocksInput.value && !this.cam.inShot && !this.net?.downed && !this.cutscenes.locksPlayer;
+    this.input.enabled = !uiBlocksInput.value && !this.cam.inShot && !this.net?.downed && !this.cutscenes.locksPlayer && !this.rooftop.down;
 
     if (this.input.hitAny('pause')) {
       if (st.kind === 'paused') { resume(); this.requestLock(); }

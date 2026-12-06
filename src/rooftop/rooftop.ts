@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { signal } from '@preact/signals';
 import type { Game } from '../app/game';
-import { toast, banner } from '../app/game';
+import { toast, banner, hud } from '../app/game';
+import { curtain, turnPage } from '../app/curtain';
 import { appState, setState } from '../app/state';
 import { combatUi } from '../combat/combat';
 import { EYES, type EyeId } from '../eyes/registry';
@@ -17,16 +18,24 @@ import { WAVES, WAVE_COUNT, SPAWN_GAP, HEAL_BETWEEN, EYE_AFTER, SCORE, CLEAR_BON
 // The rooftop trial: the classic arena loop (issue #34) on the hall's roof.
 // One run is a small state machine. `fight` spawns a wave and waits for it to
 // clear; `offer` holds the world still while the player takes an Eye and a
-// Pact; `over` is the end screen. Aura works on the roof as it does
-// everywhere, from the first wave.
+// Pact; `ending` is the beat after the last wave falls or the player does,
+// before the page turns onto `over`, the end screen. Aura works on the roof
+// as it does everywhere, from the first wave.
+//
+// Its cuts follow the rest of the game (src/app/curtain.ts): a scene change
+// that moves the player (onto the roof by the board, a retry, leaving, the
+// end screen) happens behind a turned page; from the title the camera glides
+// down instead. Within a run nothing waits on a transition: a wave is named
+// as it opens and as it clears, and the offer sheet comes and goes over play.
 
 // The Eye step names the foreign Technique the Vault Eye on offer holds.
-type OfferStep = { kind: 'eye'; vault: TechniqueId } | { kind: 'pact'; offers: Offer[] };
+export type OfferStep = { kind: 'eye'; vault: TechniqueId } | { kind: 'pact'; offers: Offer[] };
 
 type Phase =
   | { kind: 'idle' }
   | { kind: 'fight'; wave: number; queue: string[]; spawnT: number; clearT: number; next: THREE.Vector3 | null }
   | { kind: 'offer'; wave: number; steps: OfferStep[] }
+  | { kind: 'ending'; wave: number; victory: boolean; holdT: number }
   | { kind: 'over'; victory: boolean };
 
 export interface RunResult {
@@ -46,13 +55,20 @@ export interface RunResult {
 export const rooftopUi = {
   run: signal<{ wave: number; total: number; title: string; jp: string; left: number; score: number } | null>(null),
   offer: signal<OfferStep | null>(null),
+  // The step just taken, kept on the page a moment while its sheet lifts off the resumed fight.
+  leaving: signal<OfferStep | null>(null),
   result: signal<RunResult | null>(null),
 };
 
 const BEST_KEY = 'zenko.rooftop.best.v1';
 const BACKUP_KEY = 'zenko.rooftop.book-backup.v1';
 const FIRST_SPAWN = 1.7;
-const CLEAR_HOLD = 1.1;
+// From the last body falling to the offer: long enough to read the wave's name lettered as cleared.
+const CLEAR_HOLD = 1.4;
+// The player down on the roof, before the page turns to the end screen.
+const DOWN_HOLD = 1.0;
+// How long a taken offer's sheet takes to lift off; rooftop.css runs as long.
+const SHEET_OUT_MS = 260;
 // Seconds before a body climbs on that its hatch is chosen.
 const ARRIVAL_LEAD = 1.6;
 
@@ -73,7 +89,8 @@ export class Rooftop {
   private startedAt = 0;
   private wagers0 = { won: 0, lost: 0 };
   private winding = new WeakSet<Enemy>();
-  private ending: boolean | null = null;
+  // A wave's name waits for the camera to land when the run arrives from the title.
+  private captionDue = false;
   private counted = new WeakSet<Enemy>();
 
   constructor(private game: Game) {
@@ -82,9 +99,11 @@ export class Rooftop {
     this.restorePlayer();
   }
 
-  get active(): boolean { return this.phase.kind === 'fight' || this.phase.kind === 'offer'; }
+  get active(): boolean { return this.phase.kind === 'fight' || this.phase.kind === 'offer' || this.phase.kind === 'ending'; }
+  // The player has gone down: the controls are let go while the page waits to turn.
+  get down(): boolean { return this.phase.kind === 'ending' && !this.phase.victory; }
   // Seconds between any two enemy wind-ups on the roof: the crowd takes turns.
-  get attackGap(): number { return this.phase.kind !== 'fight' ? 0 : this.phase.wave === 0 ? 1.5 : this.phase.wave < 3 ? 1.0 : this.phase.wave < 6 ? 0.8 : 0.6; }
+  get attackGap(): number { const p = this.phase; return p.kind !== 'fight' && p.kind !== 'ending' ? 0 : p.wave === 0 ? 1.5 : p.wave < 3 ? 1.0 : p.wave < 6 ? 0.8 : 0.6; }
   get stage(): string { return this.phase.kind; }
   get wave(): number { return 'wave' in this.phase ? this.phase.wave + 1 : 0; }
   get offers(): Offer[] { const o = rooftopUi.offer.value; return o?.kind === 'pact' ? o.offers : []; }
@@ -93,8 +112,8 @@ export class Rooftop {
   // The stair is walked; the board at its top starts the trial.
   interactable(p: THREE.Vector3): { text: string; act: () => void } | null {
     const a = this.arena;
-    if (this.active || appState.value.kind === 'rooftop-end') return null;
-    if (Math.abs(p.y - a.deckY) < 1.5 && p.distanceTo(a.consoleAt) < 2.4) return { text: 'Begin the Rooftop trial, eight waves', act: () => this.begin() };
+    if (this.active || appState.value.kind === 'rooftop-end' || curtain.value !== 'clear') return null;
+    if (Math.abs(p.y - a.deckY) < 1.5 && p.distanceTo(a.consoleAt) < 2.4) return { text: 'Begin the Rooftop trial, eight waves', act: () => turnPage(() => this.begin()) };
     return null;
   }
 
@@ -115,7 +134,6 @@ export class Rooftop {
 
   begin(): void {
     const g = this.game;
-    this.ending = null;
     this.clearWorld();
     this.restorePlayer();
     try { localStorage.setItem(BACKUP_KEY, g.book.export()); } catch { /* storage unavailable */ }
@@ -130,6 +148,10 @@ export class Rooftop {
     this.wagers0 = { won: g.combat.wagersWon, lost: g.combat.wagersLost };
     rooftopUi.result.value = null;
     rooftopUi.offer.value = null;
+    rooftopUi.leaving.value = null;
+    hud.ending.value = false;
+    // A stage named on the way up is not lettered over the trial's own first page.
+    hud.place.value = null;
     g.player.teleport(this.arena.start.clone());
     g.cam.yaw = -Math.PI / 2;
     g.cam.pitch = 0;
@@ -142,9 +164,20 @@ export class Rooftop {
   private startWave(i: number): void {
     const w = WAVES[i]!;
     this.phase = { kind: 'fight', wave: i, queue: shuffleBossFirst(roster(i)), spawnT: FIRST_SPAWN, clearT: 0, next: null };
-    banner(w.jp, `Wave ${i + 1} of ${WAVE_COUNT} · ${w.title}`);
-    this.game.audio.play('roof.wave');
+    this.captionDue = true;
+    this.sayWave();
     this.publish();
+  }
+
+  // The wave's name, as it opens. While the camera is still coming down from
+  // the title it would be lettered over the courtyard, so it waits to land.
+  private sayWave(): void {
+    const p = this.phase;
+    if (!this.captionDue || p.kind !== 'fight' || hud.arriving.value) return;
+    this.captionDue = false;
+    const w = WAVES[p.wave]!;
+    banner(w.jp, `Wave ${p.wave + 1} of ${WAVE_COUNT} · ${w.title}`);
+    this.game.audio.play('roof.wave');
   }
 
   private publish(): void {
@@ -161,8 +194,9 @@ export class Rooftop {
   update(dt: number): void {
     const g = this.game;
     this.arena.update(g.clock.time);
-    if (this.ending !== null) { const victory = this.ending; this.ending = null; this.finish(victory); return; }
+    this.sayWave();
     const p = this.phase;
+    if (p.kind === 'ending') { this.hold(p, dt); return; }
     if (p.kind !== 'fight' || dt <= 0) return;
     // Whatever carried the player off the roof mid-trial, the fight is up there.
     if (g.player.position.y < this.arena.deckY - 2) { g.player.teleport(this.arena.start.clone()); toast('Back on the roof: the trial is up here', 'bad'); }
@@ -176,6 +210,8 @@ export class Rooftop {
     this.telegraph();
 
     if (!p.queue.length && this.alive === 0 && !g.cutscenes.active) {
+      // The last body is down: the wave is named again, as cleared.
+      if (p.clearT === 0) { const w = WAVES[p.wave]!; banner(w.jp, `Wave ${p.wave + 1} of ${WAVE_COUNT} · cleared`); }
       p.clearT += dt;
       if (p.clearT >= CLEAR_HOLD) this.waveCleared(p.wave);
     } else p.clearT = 0;
@@ -245,7 +281,7 @@ export class Rooftop {
     g.techniques.sealed = 0;
     g.techniques.wagers.clear();
     g.audio.play('roof.clear');
-    if (wave + 1 >= WAVE_COUNT) { this.finish(true); return; }
+    if (wave + 1 >= WAVE_COUNT) { this.end(wave, true); return; }
     const steps: OfferStep[] = [];
     if (wave + 1 === EYE_AFTER) steps.push({ kind: 'eye', vault: this.foreign() });
     steps.push({ kind: 'pact', offers: pickOffers(g, this.takenIds) });
@@ -264,9 +300,14 @@ export class Rooftop {
   private advance(): void {
     const p = this.phase;
     if (p.kind !== 'offer') return;
-    p.steps.shift();
+    const taken = p.steps.shift() ?? null;
     if (p.steps.length) { this.showStep(); return; }
+    // The sheet lifts off over the fight it hands back to; play does not wait for it.
+    rooftopUi.leaving.value = taken;
+    setTimeout(() => { if (rooftopUi.leaving.value === taken) rooftopUi.leaving.value = null; }, SHEET_OUT_MS);
     rooftopUi.offer.value = null;
+    // The key that picked the card is still down: it must not also fire its Ability in the wave.
+    this.game.input.clear();
     setState({ kind: 'rooftop' });
     this.startWave(p.wave + 1);
     this.game.requestLock();
@@ -311,6 +352,23 @@ export class Rooftop {
     if (rooftopUi.offer.value?.kind === 'pact') this.advance();
   }
 
+  // The run is decided. A victory has had its beat already (the last wave
+  // lettered as cleared); a defeat holds a moment on the player down. Then the
+  // page turns and the end screen is under it.
+  private end(wave: number, victory: boolean): void {
+    this.phase = { kind: 'ending', wave, victory, holdT: victory ? 0 : DOWN_HOLD };
+    hud.ending.value = true;
+  }
+
+  private hold(p: Extract<Phase, { kind: 'ending' }>, dt: number): void {
+    if (p.holdT === Infinity) return;
+    if (!p.victory) this.game.player.rooted = Math.max(this.game.player.rooted, 0.05);
+    p.holdT -= dt;
+    if (p.holdT > 0) return;
+    p.holdT = Infinity;
+    turnPage(() => { if (this.phase === p) this.finish(p.victory); });
+  }
+
   private finish(victory: boolean): void {
     const g = this.game;
     this.score += victory ? VICTORY_BONUS : 0;
@@ -327,6 +385,7 @@ export class Rooftop {
       seconds: Math.round((performance.now() - this.startedAt) / 1000),
     };
     this.phase = { kind: 'over', victory };
+    hud.ending.value = false;
     rooftopUi.run.value = null;
     rooftopUi.offer.value = null;
     this.clearWorld();
@@ -336,9 +395,8 @@ export class Rooftop {
     setState({ kind: 'rooftop-end' });
   }
 
-  // Defeat arrives from inside an enemy's update, which still has to touch
-  // its body, so the run ends at the top of the next update.
-  lose(): void { if (this.active && this.ending === null) this.ending = false; }
+  // Defeat arrives from inside an enemy's update; the run ends after the hold, in a later update.
+  lose(): void { const p = this.phase; if (p.kind === 'fight' || p.kind === 'offer') this.end(p.wave, false); }
 
   // Leaves a run that is still going: nothing is scored, nothing is kept.
   abandon(): void {
@@ -346,6 +404,8 @@ export class Rooftop {
     this.phase = { kind: 'idle' };
     rooftopUi.run.value = null;
     rooftopUi.offer.value = null;
+    rooftopUi.leaving.value = null;
+    hud.ending.value = false;
     this.clearWorld();
     this.restorePlayer();
     this.game.combat.resetPlayer();

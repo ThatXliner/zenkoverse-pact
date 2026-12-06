@@ -34,7 +34,7 @@ export function App({ game }: { game: Game }) {
     <>
       {st.kind === 'title' && <Title game={game} />}
       {(booting || veil) && <Boot progress={booting ? st.progress : 1} label={booting ? st.label : 'Ready'} leaving={!booting} />}
-      {(st.kind === 'tutorial' || st.kind === 'explore' || st.kind === 'encounter' || st.kind === 'drill' || st.kind === 'cinematic' || st.kind === 'rooftop' || st.kind === 'paused') && <Hud game={game} />}
+      {(st.kind === 'tutorial' || st.kind === 'explore' || st.kind === 'encounter' || st.kind === 'drill' || st.kind === 'cinematic' || st.kind === 'rooftop' || st.kind === 'rooftop-offer' || st.kind === 'paused') && <Hud game={game} />}
       <RooftopLayer game={game} />
       <EyeInstall />
       {st.kind === 'workshop' && <Workshop game={game} />}
@@ -194,7 +194,7 @@ function Pause({ game, tab }: { game: Game; tab: PauseTab }) {
                 {(game.book.preview.value || game.encounters.inDummyRoom) && <button onClick={() => { resume(); game.stopTrying(); game.requestLock(); }}>Stop trying the draft</button>}
                 <button onClick={() => { resume(); game.tutorial.skip(); game.requestLock(); }}>Skip tutorial</button>
                 <button onClick={() => { resume(); game.startRun(); }}>Replay tutorial</button>
-                {st.kind === 'paused' && st.resume.kind === 'rooftop' && <button onClick={() => game.rooftop.abandon()}>Leave the rooftop</button>}
+                {st.kind === 'paused' && st.resume.kind === 'rooftop' && <button onClick={() => turnPage(() => game.rooftop.abandon())}>Leave the rooftop</button>}
                 <button onClick={() => turnPage(() => { game.rooftop.abandon(); game.book.resetAll(); game.mastery.reset(); setState({ kind: 'title' }); })}>Reset Pacts and mastery</button>
                 <button onClick={() => turnPage(() => { game.rooftop.abandon(); setState({ kind: 'title' }); })}>Quit to title</button>
               </div>

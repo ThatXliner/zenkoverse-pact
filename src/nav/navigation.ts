@@ -2,12 +2,12 @@ import * as THREE from 'three';
 import { signal, computed, effect } from '@preact/signals';
 import type { Game } from '../app/game';
 import { toast } from '../app/game';
-import { appState, pause, resume, setState, worldRuns } from '../app/state';
+import { appState, pause, resume, setState, worldRuns, type EncounterId } from '../app/state';
 import { tutorialUi } from '../tutorial/tutorial';
 import { GROUP_WORLD } from '../physics/world';
 import { ARRIVE_RADIUS, GOALS, POIS, TUTORIAL_TARGETS, UNLOCK_RADIUS, poiById, type PoiId } from './poi';
 import { TrackerFx } from './trail';
-import { wardWon } from '../combat/ward';
+import { WARD_FIGHTS, wardWon } from '../combat/ward';
 
 export type Pin = { kind: 'poi'; id: PoiId } | { kind: 'point'; x: number; z: number };
 
@@ -62,6 +62,13 @@ function loadStore(): { unlocked: PoiId[]; pin: Pin | null } {
 const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const wrapDeg = (d: number) => ((((d + 180) % 360) + 360) % 360) - 180;
 
+// A goal that asks for a fight won is done only where that fight starts, so
+// the marker stands there, or at the fight that has to come first.
+const fightSpot = (id: EncounterId, won: ReadonlySet<EncounterId>): THREE.Vector3 => {
+  const def = WARD_FIGHTS.find((d) => d.id === id)!;
+  return def.after && !won.has(def.after) ? fightSpot(def.after, won) : def.where;
+};
+
 export class Navigation {
   readonly unlocked = signal<ReadonlySet<PoiId>>(new Set());
   readonly pin = signal<Pin | null>(null);
@@ -82,7 +89,7 @@ export class Navigation {
     const goal = GOALS.find((g) => (g.won ? !won.has(g.won) : !this.unlocked.value.has(g.poi)));
     if (!goal) return null;
     const p = poiById(goal.poi);
-    return { source: 'goal', title: goal.title, subtitle: `${p.jp} · ${p.name}`, glyph: p.glyph, position: p.at, poi: p.id };
+    return { source: 'goal', title: goal.title, subtitle: `${p.jp} · ${p.name}`, glyph: p.glyph, position: goal.won ? fightSpot(goal.won, won) : p.at, poi: p.id };
   });
 
   private readonly fx: TrackerFx;
@@ -126,9 +133,11 @@ export class Navigation {
 
     const pips: CompassPip[] = [];
     for (const poi of POIS) {
-      const d = p.distanceTo(poi.at);
+      const tracked = target?.poi === poi.id;
+      const at = tracked ? target.position : poi.at;
+      const d = p.distanceTo(at);
       if (d > PIP_RANGE) continue;
-      pips.push({ id: poi.id, glyph: poi.glyph, rel: this.relative(p, poi.at, heading), dist: d, tracked: target?.poi === poi.id, unlocked: this.unlocked.value.has(poi.id) });
+      pips.push({ id: poi.id, glyph: poi.glyph, rel: this.relative(p, at, heading), dist: d, tracked, unlocked: this.unlocked.value.has(poi.id) });
     }
     if (target && !target.poi) pips.push({ id: 'target', glyph: target.glyph, rel: this.relative(p, target.position, heading), dist: targetDist, tracked: true, unlocked: false });
 

@@ -420,7 +420,7 @@ export class Techniques {
     this.def.effects.passive?.(g, dt);
     this.wagers.update(dt);
     this.declarations.update(raw);
-    this.tool.update(this.def, dt, live, inp.isDown('tool'));
+    this.tool.update(this.def, dt, live);
 
     if (!g.cutscenes.active && inp.enabled) {
       if (inp.hit('fullsign')) this.beginSign();

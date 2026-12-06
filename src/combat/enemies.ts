@@ -11,8 +11,9 @@ import { ATTACKS, inAttack, markOrigin, reachOf, type AttackDef } from './attack
 import { DANGER, Echo, Fuse, GHOST } from './bosses';
 import { kindle } from '../techniques/ignition';
 import type { Mark } from '../techniques/mark';
-import { FIGHT, type MeleeWeight } from './rules';
+import { CPU, FIGHT, type MeleeWeight } from './rules';
 import { stars } from './guard';
+import { Defence } from './defence';
 
 // 'rival' is another player in an online room (src/net/remote.ts): no AI, its
 // body follows the network and its hits go to the server.
@@ -172,6 +173,13 @@ export class Enemy {
   private lastCenter = new THREE.Vector3();
   readonly key: string;
   readonly dmg: number;
+  // Its CPU level (issue #132, src/combat/rules.ts), and its hands on the
+  // player's rules: guard, parry and dodge (src/combat/defence.ts). None for
+  // the dummy or another player.
+  level: number;
+  readonly defence: Defence | null;
+  // Light blows a cast's windup has taken without stopping.
+  private castHits = 0;
   private bar: HealthBar | null = null;
   private deadT = 0;
   disposed = false;
@@ -204,7 +212,12 @@ export class Enemy {
     if (showBar && !def.boss && def.ai !== 'dummy') this.bar = new HealthBar(game.renderer.scene, h + 0.35);
     if (def.ai === 'ancient') this.field = new AuraField(AURA.master.recovers);
     this.attack = ATTACKS[key] ?? ATTACKS[def.ai] ?? ATTACKS.thug!;
+    this.level = CPU.roles[key] ?? CPU.roles[def.ai] ?? 1;
+    this.defence = def.ai === 'dummy' || def.ai === 'rival' ? null : new Defence(game, this, this.level);
   }
+
+  // Plays at `level` from now on (the rooftop's waves raise it; the checks set it).
+  setLevel(level: number): void { this.level = Math.max(1, Math.min(CPU.maxLevel, Math.round(level))); this.defence?.setLevel(this.level); }
 
   get height(): number { return this.def.height ?? 1.8; }
   get isBoss(): boolean { return !!this.def.boss; }
@@ -227,6 +240,15 @@ export class Enemy {
     // jolts the chest, a heavy blow throws it back on its heels.
     this.avatar.impact(away, (0.35 + Math.min(1, amount / 40) * 0.5 + knock * 0.12) * (this.def.ai === 'ancient' ? 0.35 : this.isBoss ? 0.6 : 1));
     if (this.def.ai === 'dummy') { this.avatar.playOneShot('Hit_Chest'); return; }
+    if (opts.melee) {
+      // A bare hand pushes the body back and holds it for the blow's frames:
+      // no knockdown, hitstun is the only lockout, for a boss as for anyone (issue #132).
+      this.velocity.addScaledVector(away, knock);
+      this.velocity.y += (opts.lift ?? 0) * (this.grounded ? 1 : 0.5);
+      if (opts.hitstun) { this.setState('hitstun'); this.avatar.playOneShot(knock > 4 ? 'Hit_Head' : 'Hit_Chest'); }
+      if (this.hp <= 0) this.die();
+      return;
+    }
     const poise = POISE[this.def.ai];
     if (poise !== undefined) {
       // Under its posture the boss takes the blow and carries on with what it was doing.
@@ -238,15 +260,6 @@ export class Enemy {
       this.setState('stagger');
       this.avatar.playOneShot('Hit_Chest');
       this.game.vfx.glint(this.center().add(new THREE.Vector3(0, 0.5, 0)), 0.7, 0.3);
-      return;
-    }
-    if (opts.melee) {
-      // A bare hand pushes the body back and holds it for the blow's frames:
-      // no knockdown, hitstun is the only lockout.
-      this.velocity.addScaledVector(away, knock);
-      this.velocity.y += (opts.lift ?? 0) * (this.grounded ? 1 : 0.5);
-      if (opts.hitstun) { this.setState('hitstun'); this.avatar.playOneShot(knock > 4 ? 'Hit_Head' : 'Hit_Chest'); }
-      if (this.hp <= 0) this.die();
       return;
     }
     if (knock > 0) {
@@ -268,6 +281,7 @@ export class Enemy {
     this.game.physics.world.removeCollider(this.collider, false);
     this.field?.end('spent');
     this.bar?.dispose();
+    this.defence?.dispose();
   }
 
   // The body lies where it fell for a few seconds, still animating, then goes.
@@ -275,6 +289,7 @@ export class Enemy {
     if (this.disposed) return;
     this.disposed = true;
     this.fuse?.end();
+    this.defence?.dispose();
     for (const e of this.echoes) e.end();
     this.echoes.length = 0;
     this.game.renderer.scene.remove(this.avatar.root);
@@ -283,6 +298,33 @@ export class Enemy {
 
   // Past the glint of its wind-up: a light blow does not stop it.
   get committedWindup(): boolean { return this.state === 'windup' && this.committed; }
+
+  // A light bare-hand blow in a cast's windup: the first FIGHT.castArmorHits
+  // are taken for their damage and the cast still comes out, as the player's
+  // do (src/combat/fight.ts castStruck). True when this one was.
+  castArmour(): boolean {
+    if (this.state !== 'cast' || this.castHits >= FIGHT.castArmorHits) return false;
+    this.castHits++;
+    this.game.vfx.glint(this.center().add(new THREE.Vector3(0, 0.2, 0)), 0.45, 0.2);
+    return true;
+  }
+
+  // Z in a wind-up, as the player's: the blow is taken back before it commits, for the guard or the dodge.
+  takeBack(): void {
+    if (this.state !== 'windup' || this.committed) return;
+    this.setState('chase');
+    this.attackCd = Math.max(this.attackCd, 0.3);
+  }
+
+  // The guard broke: dizzy, open to anything, for `frames` combat frames.
+  dizzy(frames: number): void {
+    if (!this.alive) return;
+    this.lungeLeft = 0;
+    this.setState('reeling');
+    this.reel = frames;
+    this.starT = 0;
+    this.avatar.playOneShot('Hit_Head');
+  }
 
   // One more hit in the combo, dealing `damage` and `frames` of hitstun toward its cap.
   comboHit(damage: number, frames: number): void {
@@ -307,6 +349,7 @@ export class Enemy {
   // `n` frames after the hit.
   fightFrame(): void {
     if (this.evade > 0) this.evade--;
+    this.defence?.frame(this.game.fight.tick);
     if (this.state !== 'reeling') this.reel = 0;
     else if (--this.reel <= 0 && this.alive) { this.setState('chase'); this.attackCd = Math.max(this.attackCd, 0.5); }
     if (this.hitstun > 0) { this.hitstun--; return; }
@@ -471,14 +514,21 @@ export class Enemy {
     const atk = this.attack;
 
     if (this.run?.stops && (this.frozen > 0 || this.gripped > 0)) this.caught();
-    if (this.run && this.alive && this.locked <= 0 && this.gripped <= 0 && (this.state === 'chase' || this.state === 'idle')) this.running(move, dt, speed / def.speed);
+    // The player is down on the roof (its defeat hold): nobody swings at them any more.
+    const halted = g.rooftop.down;
+    if (halted && (this.state === 'windup' || this.state === 'strike' || this.state === 'cast')) { this.lungeLeft = 0; this.setState('chase'); }
+    if (halted) { /* they stand where they are */ }
+    else if (this.run && this.alive && this.locked <= 0 && this.gripped <= 0 && (this.state === 'chase' || this.state === 'idle')) this.running(move, dt, speed / def.speed);
     else if (this.alive && def.ai !== 'dummy' && this.locked <= 0 && this.gripped <= 0) {
       switch (this.state) {
         case 'idle':
           if (dist < 26) this.setState('chase');
           break;
         case 'chase': {
-          this.chase(move, toP, dist, speed, dt);
+          const dv = this.defence;
+          this.chase(move, toP, dist, speed * (dv?.pace ?? 1), dt);
+          // Its guard or its dodge has the hands: no blow starts.
+          if (dv?.busy) break;
           if (dist <= reachOf(atk) + 0.3 && this.attackCd <= 0 && this.frozen <= 0 && this.glide <= 0 && g.encounters.claimAttack()) this.beginWindup();
           else if (def.ai !== 'thug' && this.castCd <= 0 && dist < 22 && this.frozen <= 0 && this.glide <= 0 && (def.ai !== 'kuroda' || dist > POUR_RANGE || this.backT > 1.5)) {
             // A boss with a Maximum Output reaches for it in place of a cast when it is ready.
@@ -539,8 +589,12 @@ export class Enemy {
       const slow = this.grounded ? Math.max(0, v - KNOCK_FRICTION * dt) / (v || 1) : Math.exp(-0.4 * dt);
       this.velocity.x *= slow; this.velocity.z *= slow;
     } else if (this.gripped <= 0) {
-      this.velocity.x = THREE.MathUtils.lerp(this.velocity.x, move.x, 1 - Math.exp(-10 * dt));
-      this.velocity.z = THREE.MathUtils.lerp(this.velocity.z, move.z, 1 - Math.exp(-10 * dt));
+      // The dodge carries the body back off the line; otherwise the feet go where they are told.
+      const dodge = this.defence?.dodgeVelocity();
+      if (dodge) move.copy(dodge);
+      const k = dodge ? 1 : 1 - Math.exp(-10 * dt);
+      this.velocity.x = THREE.MathUtils.lerp(this.velocity.x, move.x, k);
+      this.velocity.z = THREE.MathUtils.lerp(this.velocity.z, move.z, k);
     }
     this.velocity.y -= 20 * dt;
     const step = this.velocity.clone().multiplyScalar(dt);
@@ -558,6 +612,7 @@ export class Enemy {
     if (this.resonance > 0) this.avatar.root.position.x += (Math.random() - 0.5) * this.resonance * 0.03;
     this.avatar.update(dt);
     if (this.bar) this.bar.update(this.position, this.alive ? this.hp / this.maxHp : 0, CAM_RIGHT.set(1, 0, 0).applyQuaternion(this.game.renderer.camera.quaternion));
+    this.defence?.present(dt);
     // Her field opens whenever her aura is full, and under a roof it closes in
     // to fit the room it fills: the hall is 28 by 16 m, and a field of the
     // yard's reach would cover all of it and pass out through its walls.
@@ -655,8 +710,12 @@ export class Enemy {
     const c = this.center();
     // The player's guard, parry and dodge have their say first (src/combat/guard.ts).
     if (inAttack(a, this.position, this.yaw, g.player.position)) {
-      const { outcome, dealt } = g.fight.guard.take({ from: c, damage: this.dmg * a.dmg, heavy: !!a.heavy, by: this });
+      // After a parry its next blow on the player is a counter (issue #132): it lands harder.
+      const counter = (this.defence?.counterLeft ?? 0) > 0;
+      if (this.defence) this.defence.counterLeft = 0;
+      const { outcome, dealt } = g.fight.guard.take({ from: c, damage: this.dmg * a.dmg * (counter ? FIGHT.parryPunishDamage : 1), heavy: !!a.heavy, by: this, hitstun: Math.round(a.hitstun * FIGHT.hitstunScale) });
       if (dealt > 0) g.vfx.burst(g.player.position.clone().add(new THREE.Vector3(0, 1.1, 0)), a.heavy ? 10 : 5, 'spark', a.heavy ? 5 : 3.5, 0xfff0d0, fwd);
+      if (dealt > 0 && counter) g.combat.number(g.player.position.clone().add(new THREE.Vector3(0, 2, 0)), 'Counter', '#f3eee4', false);
       // Turned back: the blow stops where it is, its lunge and its echo with it.
       if (outcome === 'parried') return;
     }
@@ -692,6 +751,7 @@ export class Enemy {
 
   private beginCast(): void {
     const g = this.game;
+    this.castHits = 0;
     if (this.def.ai === 'kuroda') {
       if (this.hp < this.maxHp * 0.5) this.phase2 = true;
       this.fuse?.end();

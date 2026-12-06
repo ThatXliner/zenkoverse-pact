@@ -282,7 +282,13 @@ export class Net {
         // rules as a hit from anything else in the compound.
         // In a Maximum Output's cutscene only its caster's blow lands. A
         // bare-hand blow pushes by its own knock (src/combat/rules.ts) alone.
-        const taken = g.combat.hurtPlayer(m.amount, { from, kinetic: !m.m, pvp: true, cutscene: g.cutscenes.role === 'target' && g.cutscenes.partner === m.by, melee: !!m.m, pierce: m.m === 2 });
+        const cutscene = g.cutscenes.role === 'target' && g.cutscenes.partner === m.by;
+        // A bare-hand blow meets this player's guard, parry and dodge first,
+        // and a cast's armour, as an enemy's does (issue #132); anything else lands as before.
+        const by = this.remotes.get(m.by);
+        const taken = m.m && !cutscene
+          ? g.fight.guard.take({ from, damage: m.amount, heavy: m.m === 2, by: by ?? null, hitstun: 0, pvp: { melee: true, pierce: m.m === 2, cutscene, hit: m.hit } }).dealt
+          : g.combat.hurtPlayer(m.amount, { from, kinetic: !m.m, pvp: true, cutscene, melee: !!m.m, pierce: m.m === 2 });
         if (taken > 0 && m.knock > 0) {
           const away = g.player.position.clone().sub(from).setY(0).normalize();
           g.player.velocity.addScaledVector(away, m.knock);
@@ -290,6 +296,12 @@ export class Net {
           if (m.knock > 4) g.player.moveLock = Math.max(g.player.moveLock, 0.3);
         }
         this.send({ type: 'resolve', hit: m.hit, taken });
+        return;
+      }
+      case 'parried': {
+        // Another player parried this one's blow: it reels here, where its body is.
+        g.fight.parriedBy(null);
+        g.audio.play('clash.lost.round');
         return;
       }
       case 'hp': {
@@ -434,6 +446,9 @@ export class Net {
     this.log.sent.push({ target: target.id, amount, t: performance.now() });
     this.send({ type: 'hit', seq: ++this.seq, target: target.id, amount, from: v3(from), knock: opts.knock ?? 0, lift: opts.lift ?? 0, ...(opts.melee ? { m: opts.melee === 'aura' ? 2 as const : 1 as const } : {}) });
   }
+
+  // This player parried the bare-hand blow of pending hit `hit`: the server tells its thrower.
+  parried(hit: number): void { this.send({ type: 'parried', hit }); }
 
   // A bare-hand blow began: the others play it on this body.
   blow(n: number, dir: THREE.Vector3): void { this.send({ type: 'blow', ct: performance.now(), n, dir: v3(dir) }); }

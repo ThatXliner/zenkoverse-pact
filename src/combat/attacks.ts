@@ -20,6 +20,10 @@ export interface AttackDef {
   offset?: number;
   // The blow's damage, as a multiple of the role's.
   dmg: number;
+  // Authored frames of hitstun it deals the player (issue #132), before
+  // FIGHT.hitstunScale, as a bare-hand blow's do: a jab's like the player's
+  // cross, a slam's like the hook and more.
+  hitstun: number;
   // Metres the body travels with the blow (a lunge).
   lunge?: number;
   // A ground-shaking blow: debris and a dust ring where it lands, a held frame on a hit.
@@ -30,16 +34,16 @@ export interface AttackDef {
   echo?: { delay: number; dmg: number };
 }
 
-const JAB: AttackDef = { move: MOVES.jab, windup: 0.45, commit: 0.6, shape: { kind: 'sector', radius: 2.3, arc: 0.75 }, dmg: 1, recover: 0.55, pitch: 1 };
-const SLAM: AttackDef = { move: MOVES.slam, windup: 0.72, commit: 0.55, shape: { kind: 'sector', radius: 1.7, arc: Math.PI }, offset: 1.2, dmg: 1.35, heavy: true, recover: 0.85, pitch: 0.75 };
+const JAB: AttackDef = { move: MOVES.jab, windup: 0.45, commit: 0.6, shape: { kind: 'sector', radius: 2.3, arc: 0.75 }, dmg: 1, hitstun: 18, recover: 0.55, pitch: 1 };
+const SLAM: AttackDef = { move: MOVES.slam, windup: 0.72, commit: 0.55, shape: { kind: 'sector', radius: 1.7, arc: Math.PI }, offset: 1.2, dmg: 1.35, hitstun: 32, heavy: true, recover: 0.85, pitch: 0.75 };
 
 export const ATTACKS: Record<string, AttackDef> = {
   thug: JAB,
   bruiser: SLAM,
   husk: { ...SLAM, windup: 0.82, shape: { kind: 'sector', radius: 1.9, arc: Math.PI }, offset: 1.3, recover: 1 },
-  runner: { move: MOVES.jab, windup: 0.38, commit: 0.5, shape: { kind: 'rect', length: 4.6, width: 1.1 }, dmg: 1, lunge: 3.4, recover: 0.65, pitch: 1.15 },
+  runner: { move: MOVES.jab, windup: 0.38, commit: 0.5, shape: { kind: 'rect', length: 4.6, width: 1.1 }, dmg: 1, hitstun: 24, lunge: 3.4, recover: 0.65, pitch: 1.15 },
   kuroda: { ...JAB, windup: 0.42 },
-  ancient: { move: MOVES.palm, windup: 0.8, commit: 0.55, shape: { kind: 'sector', radius: 8, arc: 0.42, inner: 0.08 }, dmg: 1, recover: 1.05, pitch: 0.8, echo: { delay: 0.7, dmg: 0.6 } },
+  ancient: { move: MOVES.palm, windup: 0.8, commit: 0.55, shape: { kind: 'sector', radius: 8, arc: 0.42, inner: 0.08 }, dmg: 1, hitstun: 30, recover: 1.05, pitch: 0.8, echo: { delay: 0.7, dmg: 0.6 } },
 };
 
 // How close the attacker walks before it starts the wind-up.

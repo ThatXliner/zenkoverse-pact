@@ -19,7 +19,8 @@
 //   bare hands pass through it for a moment;
 //   own moves never lock the player out: the feet walk through a windup, a
 //   dash or a cast drops a blow; hitstun is the only lockout;
-//   a boss takes less and runs on its posture; a light does not stop a committed wind-up;
+//   a boss takes the whole blow and its hitstun (issue #132), its cast's windup
+//   takes one light blow and not two; a light does not stop a committed wind-up;
 //   a Technique cast's windup takes one enemy jab and still comes out; a slam stops it;
 //   the yard dummy's card gives a blow's frames, and its "on hit" is the advantage measured live (-1);
 //   Z held blocks a thug's jab in front: no damage, a blockstun of the rules'
@@ -55,6 +56,19 @@
 //   the aura meter fills 1.2 a point dealt, 0.8 taken, 0.3 guarded and 30 a
 //   parry, holds two bars, lights and chimes as a bar fills, and Q spends one
 //   bar (and does nothing short of one) without its own blow filling it;
+//   enemies on the player's rules (issue #132): CPU levels 1 to 10 react in
+//   48 down to 7 frames, guard from 1, dodge from 4, parry from 7, and each
+//   enemy has its level; an enemy's raised guard blocks a jab in front (no
+//   damage, a blockstun, 2.2 a point on its meter, 0.5 a point to the
+//   attacker's aura meter), the chain goes on through a block, pressure breaks
+//   it (dizzy, open) and a blow from behind lands; its parry makes the player
+//   reel 56 frames with no blow and no dash, and its next blow is a 1.5x
+//   counter; its dodge lets a jab through for 14 frames and steps it back;
+//   level 1 never answers the strike's 24-frame windup and level 10 nearly
+//   always does; a thug's jab holds the player 11 frames of hitstun, a press
+//   in the buffer waits it out, and at the 90-frame cap the player bursts
+//   free; a boss takes the whole blow and its hitstun, and its cast takes one
+//   light blow; the hand guard takes bare hands only;
 //   online, B takes A's chain once each, scaled as A's screen scaled it.
 // It saves the dummy's card, a raised guard, a parry and a guard break, a
 // cancel's dash, Maximum Output's card, and frame strips of a chain and an
@@ -118,6 +132,8 @@ const body = (at, key = 'thug', passive = true) => api((g, at, key, passive) => 
   const G = g.game, V = G.player.position.constructor;
   const e = G.encounters.spawn(key, new V(...at));
   e.field = null; e.castCd = 1e9;
+  // Its own hands choose nothing unless a check asks them to (issue #132).
+  if (e.defence) e.defence.idle = true;
   if (passive) e.attackCd = 1e9;
   return G.encounters.enemies.indexOf(e);
 }, at, key, passive);
@@ -402,11 +418,23 @@ await api((g) => { g.game.techniques.resource = 100; g.cast('primary'); });
 await step(1);
 check(await api((g) => g.game.techniques.casting), 'and a cast is never refused for a blow in flight');
 
-console.log('\na boss takes less and runs on its posture; a jab does not stop a committed blow');
+console.log('\na boss is on the same rules: the whole blow and its hitstun; its cast takes one light blow; a jab does not stop a committed blow');
 await fresh();
 await body([0, 0, 5.4], 'kuroda');
-await tap('KeyR', 20);
-check((await lastLog())?.amount === 2 && (await bodies())[0].state !== 'hitstun', `the Enforcer takes ${(await lastLog())?.amount} from a jab (a thug 4) and is not held (${(await bodies())[0].state})`);
+await tap('KeyR', 4);
+check((await lastLog())?.amount === 4 && (await bodies())[0].state === 'hitstun', `the Enforcer takes ${(await lastLog())?.amount} from a jab (a thug 4) and is held in hitstun (${(await bodies())[0].state})`);
+await step(40);
+{
+  await api((g) => { const e = g.game.encounters.enemies[0]; e.setState('cast'); e.castHits = 0; });
+  await tap('KeyR', 4);
+  const one = (await bodies())[0].state;
+  await step(30);
+  await api((g) => { const e = g.game.encounters.enemies[0]; if (e.state !== 'cast') e.setState('cast'); });
+  await tap('KeyR', 4);
+  const two = (await bodies())[0].state;
+  check(one === 'cast' && two === 'hitstun', `his cast's windup takes the first jab and goes on (${one}); the next stops it (${two})`);
+  await api((g) => { const e = g.game.encounters.enemies[0]; e.setState('chase'); });
+}
 await fresh();
 await body([0, 0, 5.4], 'thug', false);
 {
@@ -1065,6 +1093,194 @@ await body([0, 0, 5.4]);
   await step(30);
 }
 
+// ------------------------------------------------------------ enemies
+// Issue #132: enemies on the player's rules. Their hands guard, parry and
+// dodge on the player's frames, their blows hold the player in hitstun under
+// the same cap, and a level (Inkbout's 1 to 10) decides how they choose.
+const handsOf = async (i = 0) => (await bodies())[i].hands;
+// Sets body `i`'s hands going (or idle), at `level`.
+const awake = (i, level, on = true) => api((g, i, level, on) => { const e = g.game.encounters.enemies[i]; e.setLevel(level); e.defence.idle = !on; }, i, level, on);
+// Raises body `i`'s guard now, held for `frames` (a block: not fresh, so it does not parry).
+const raiseGuard = (i, frames) => api((g, i, frames) => { const d = g.game.encounters.enemies[i].defence, t = g.game.fight.tick; d.state = { kind: 'up', frame: 11, fresh: false }; d.holdUntil = t + frames; }, i, frames);
+const heldOf = async () => (await fight()).held;
+
+console.log('\nCPU levels 1 to 10, as in Inkbout and Smash');
+{
+  const sk = await api(() => {
+    const out = {};
+    for (let l = 1; l <= 10; l++) { const e = window.game.game.encounters.spawn('thug', new window.game.game.player.position.constructor(0, -50, 0)); e.setLevel(l); out[l] = { ...e.defence.skill }; e.die(); e.dispose(); }
+    window.game.game.encounters.enemies.length = 0;
+    return out;
+  });
+  check(sk[1].react === 48 && sk[7].react === 27 && sk[9].react === 14 && sk[10].react === 7 && sk[9].every === 8, `reaction ${[1, 3, 5, 7, 9, 10].map((l) => `L${l} ${sk[l].react}`).join(', ')} frames; level 9 rethinks every ${sk[9].every}`);
+  check(sk[1].guards && !sk[3].dodges && sk[4].dodges && !sk[6].parries && sk[7].parries, 'guarding from level 1, dodging from 4, parrying from 7');
+  check(sk[1].slip > 0.4 && sk[9].slip > 0 && sk[9].slip < 0.1 && sk[10].slip === 0, `misjudging: L1 ${sk[1].slip}, L9 ${sk[9].slip}, L10 ${sk[10].slip}`);
+  check(sk[1].taste.guard === 0.6 && sk[6].taste.guard < 1 && sk[7].taste.guard === 1, `below 7 a new player's taste for the guard (L1 ${sk[1].taste.guard}, L6 ${sk[6].taste.guard.toFixed(2)}, L7 ${sk[7].taste.guard})`);
+  await fresh();
+  const roles = await api(() => { const G = window.game.game, V = G.player.position.constructor; const out = {}; for (const k of ['thug', 'runner', 'bruiser', 'husk', 'hand', 'kuroda', 'ancient']) { const e = G.encounters.spawn(k, new V(0, -50, 0)); out[k] = e.level; } G.encounters.reset(); return out; });
+  check(roles.thug === 1 && roles.runner === 2 && roles.bruiser === 3 && roles.husk === 4 && roles.hand === 5 && roles.kuroda === 9 && roles.ancient === 10, `each enemy's level: ${Object.entries(roles).map(([k, v]) => `${k} ${v}`).join(', ')}`);
+}
+
+console.log('\nan enemy guards: a blow in front is blocked, its meter fills, and it breaks');
+await fresh();
+await body([0, 0, 5.4]);
+{
+  await raiseGuard(0, 600);
+  await step(2);
+  const up = await handsOf();
+  const hp0 = (await bodies())[0].hp, m0 = (await meterOf()).value;
+  const t0 = await now();
+  await tap('KeyR', 1);
+  const l = await logged(t0, (l) => l.target === 'thug', 6);
+  const h = await handsOf();
+  check(up.up && up.stance === 'hold' && l?.guard === 'blocked' && (await bodies())[0].hp === hp0, `its forearms cross (${up.stance}) and the jab is blocked: ${l?.guard}, health ${hp0} to ${(await bodies())[0].hp}`);
+  check(h.state === 'blockstun' && Math.abs(h.meter - 4 * 2.2) < 1e-6 && Math.abs((await meterOf()).value - m0 - 2) < 1e-6, `it holds a blockstun, its meter fills ${h.meter.toFixed(1)} (4 x 2.2), and the attacker's aura meter ${((await meterOf()).value - m0).toFixed(1)} (0.5 a point)`);
+  const cross = await logged(t0, (l) => l.blow === 'cross', 12);
+  await tap('KeyR', 1);
+  const c2 = await logged(t0, (l) => l.blow === 'cross', 12);
+  check(c2?.guard === 'blocked', `a blocked jab still chains into the cross (${c2?.blow} ${c2?.guard ?? 'landed'})`);
+  if (shots) { await api((g) => { g.camera('third'); g.look(0, -0.25); g.step(4); }); await shotAt('enemy-guard'); }
+  // Pressure breaks it: blow after blow until the meter fills.
+  let broke = null;
+  for (let i = 0; i < 30 && !broke; i++) {
+    await pin();
+    await tap('KeyR', 1);
+    const l = await logged(t0, (x) => x.guard === 'broken', 14);
+    if (l) broke = l;
+  }
+  const b = (await bodies())[0];
+  check(broke && b.state === 'reeling' && b.reel > 70, `blow after blow fills it and the guard breaks: dizzy and open (${b.state}, ${b.reel} frames left)`);
+  if (shots) await shotAt('enemy-guard-break');
+  await step(10);
+  await pin();
+  const t1 = await now();
+  await tap('KeyR', 1);
+  const open = await logged(t1, (x) => x.target === 'thug', 8);
+  check(open?.amount > 0 && !open.guard, `a blow on the broken guard lands (${open?.amount})`);
+  await step(120);
+}
+await fresh();
+await body([0, 0, 5.4]);
+{
+  // Behind it, the guard covers nothing.
+  await api((g) => { const e = g.game.encounters.enemies[0]; e.yaw = 0; });
+  await raiseGuard(0, 600);
+  await api((g) => { g.game.encounters.enemies[0].yaw = 0; });
+  const t0 = await now();
+  await tap('KeyR', 1);
+  const l = await logged(t0, (l) => l.target === 'thug', 6);
+  check(l && !l.guard && l.amount > 0, `facing away with its guard up, the jab lands (${l?.amount})`);
+  await step(40);
+}
+
+console.log('\nan enemy parries: the player reels, and its next blow is a counter');
+await fresh();
+await body([0, 0, 5.4], 'thug', false);
+{
+  await api((g) => { const G = g.game, e = G.encounters.enemies[0]; g.god(false); G.combat.hp = G.combat.maxHp = 1000; e.attackCd = 9; });
+  await pin([0, 0, 7]);
+  // It presses its guard on the frame the jab is thrown; the jab lands on frame 3, inside the 10-frame window.
+  await api((g) => { const d = g.game.encounters.enemies[0].defence; d.press = { at: g.game.fight.tick + 1, until: 0, tap: true }; });
+  const t0 = await now();
+  await tap('KeyR', 1);
+  const l = await logged(t0, (l) => l.target === 'thug', 6);
+  const f = await fight();
+  check(l?.guard === 'parried' && f.blow === null && f.held.reel > 40, `the jab is parried: the blow ends and the player reels (${l?.guard}, ${f.held.reel} frames left)`);
+  if (shots) { await step(3); await shotAt('enemy-parry'); }
+  const r0 = await now();
+  await page.keyboard.press('KeyR');
+  await page.keyboard.press('KeyC');
+  let free = null;
+  for (let i = 0; i < 80 && free === null; i++) { await ticks(1); await hold(); if ((await heldOf()).reel === 0) free = (await now()) - l.tick; }
+  const g2 = await fight();
+  check(free !== null && Math.abs(free - 56) <= 2 && since(g2, r0).log.length === 0 && !(await api((g) => g.game.player.dashTimer > 0)), `it reels ${free} frames (the rules' 56) with no blow and no dash`);
+  // Its counter: the next blow lands 1.5x.
+  await api((g) => { const e = g.game.encounters.enemies[0]; e.attackCd = 0; e.defence.counterLeft = 120; });
+  const h0 = await hp();
+  await untilStrike(120);
+  const took = h0 - (await hp());
+  check(Math.abs(took - 11 * 1.5) < 0.6, `its next blow is a counter: ${took.toFixed(1)} (11 x 1.5)`);
+  await step(30);
+}
+
+console.log('\nan enemy dodges: the blow passes through');
+await fresh();
+await body([0, 0, 6]);
+{
+  const z0 = (await bodies())[0].at[2];
+  const t0 = await now();
+  // It dodges on the jab's first frame; the jab comes out on its third, into the dodge.
+  await tap('KeyR', 1);
+  await api((g) => { g.game.encounters.enemies[0].defence.dodgeNow(); });
+  let ev = 0;
+  for (let i = 0; i < 20; i++) { await ticks(1); if ((await handsOf()).evading) ev++; }
+  const l = (await fight()).log.find((x) => x.tick > t0 && x.target === 'thug');
+  const z1 = (await bodies())[0].at[2];
+  check(l?.guard === 'evaded', `the jab passes through the dodge: ${l?.guard}`);
+  check(ev === 14 && Math.abs(z1 - z0) > 1.4, `it stays untouchable to frame 14 and steps ${Math.abs(z1 - z0).toFixed(1)} m back off the line`);
+  if (shots) await shotAt('enemy-dodge');
+  await step(40);
+}
+
+console.log('\nwho can answer on sight: the strike\'s 24 frames beat level 1 and lose to level 10');
+{
+  const trial = async (level) => {
+    const outs = [];
+    for (let i = 0; i < 5; i++) {
+      await fresh();
+      await body([0, 0, 5.3]);
+      await awake(0, level);
+      // Only its hands answer here: a thug otherwise gives ground before a gathering strike.
+      await api((g) => { g.game.encounters.enemies[0].threatened = () => undefined; });
+      await api((g) => g.auraReady());
+      await step(2);
+      const t0 = await now();
+      await tap('KeyX', 1);
+      const l = await logged(t0, (l) => l.blow === 'strike', 40);
+      outs.push(l?.guard ?? (l?.target ? 'hit' : 'missed'));
+      if (process.env.DEBUG_HANDS) console.log('DEBUG', level, outs.at(-1), JSON.stringify((await handsOf()).log.slice(-4)), l?.tick, l?.frame);
+      await step(30);
+    }
+    return outs;
+  };
+  const low = await trial(1), top = await trial(10);
+  check(low.every((o) => o === 'hit'), `level 1 (48 frames to react) never answers it: ${low.join(', ')}`);
+  check(top.filter((o) => o !== 'hit').length >= 4, `level 10 (7 frames) answers nearly every one: ${top.join(', ')}`);
+}
+
+console.log('\nan enemy\'s blow holds the player in hitstun, under the same cap');
+await swinging();
+{
+  await soon(2);
+  await untilStrike(20);
+  const h = await heldOf();
+  check(h.stun === 11 && h.combo.hits === 1, `a thug's jab holds the player ${h.stun} frames (18 x 0.6)`);
+  // R pressed 3 frames before the hitstun ends, inside the buffer.
+  for (let i = 0; i < 20 && (await heldOf()).stun > 3; i++) { await ticks(1); await hold(); }
+  await page.keyboard.press('KeyR');
+  await page.keyboard.press('KeyC');
+  let out = null;
+  for (let i = 0; i < 20 && out === null; i++) { await ticks(1); await hold(); const f = await fight(); if (f.blow) out = f.held.stun; }
+  check(out === 0 && !(await api((g) => g.game.player.dashTimer > 0)), `R pressed in it waits for it to end (stun ${out} when the jab came), and the dash does nothing`);
+  await held(30);
+  await soon(2);
+  await api((g) => { const f = g.game.fight; f.stun = 600; f.combo.stun = 90; f.combo.hits = 6; });
+  await untilStrike(20);
+  const b = await fight();
+  check(b.held.stun === 0 && b.guard.evading && b.held.combo.hits === 0, `at 90 frames of combo stun the next blow bursts the player free: no stun, blows pass through a moment`);
+}
+
+console.log('\nthe hand guard takes bare hands only');
+await fresh();
+await body([0, 0, 5.4]);
+{
+  await raiseGuard(0, 600);
+  const hp0 = (await bodies())[0].hp;
+  await api((g) => { const G = g.game; G.combat.hitEnemy(G.encounters.enemies[0], 10, { from: G.player.position.clone() }); });
+  check((await bodies())[0].hp < hp0, 'a Technique\'s blow is not a bare hand: the hand guard does not take it');
+  await step(20);
+}
+
 // ------------------------------------------------------------ the dummy
 console.log('\nthe yard dummy reads out the frames');
 const card = async () => (await fight()).card;
@@ -1211,6 +1427,30 @@ if (args['offline-only'] !== 'true') {
   check(seen.join(',') === 'blow0,blow1,blow2', `B's screen played A's jab, cross and hook on A's body (${seen.join(', ')})`);
   const hpOnA = (await A.api((g) => g.net())).remotes.find((r) => r.id === bId).hp;
   check(Math.abs(hpOnA - hpB1) < 0.01, `both screens agree on B's health (${hpOnA})`);
+
+  // Issue #132: A's bare hands meet B's guard on B's screen, where B's body is.
+  console.log('\nonline: B guards and parries A');
+  await A.page.waitForTimeout(1500);
+  await B.api((g) => { g.look(Math.PI, -0.1); g.game.input.inject('guard', true); });
+  await B.page.waitForTimeout(600);
+  const hpB2 = (await B.api((g) => g.net())).hp;
+  await A.page.keyboard.press('KeyR');
+  await A.page.waitForTimeout(900);
+  const gB = (await B.api((g) => g.fight())).guard;
+  const hpB3 = (await B.api((g) => g.net())).hp;
+  check(gB.log.at(-1)?.t === 'blocked' && hpB3 >= hpB2, `B holding Z toward A blocks A's jab: ${gB.log.at(-1)?.t}, health ${hpB2} to ${hpB3} (the server's regen only)`);
+  await B.api((g) => g.game.input.inject('guard', false));
+  await A.page.waitForTimeout(1500);
+  // B taps Z as A's jab leaves; the parry is B's, and A reels on A's screen.
+  const reel = A.page.evaluate(() => new Promise((done) => { const t0 = performance.now(); const tick = () => { const r = window.game.game.fight.reel; if (r > 0) done(r); else if (performance.now() - t0 > 2500) done(0); else requestAnimationFrame(tick); }; tick(); }));
+  // The parry's timing is the offline checks'; here B's guard is caught in
+  // its parry window as A's blow arrives, so what is tested is the wire: B's
+  // parry reaches A through the server, and A reels on A's own screen.
+  await B.api(() => { const gd = window.game.game.fight.guard, take = gd.take.bind(gd); gd.take = (s) => { if (s.pvp) gd.state = { kind: 'parry', frame: 1 }; gd.take = take; return take(s); }; });
+  await A.page.keyboard.press('KeyR');
+  const reeled = await reel;
+  const gB2 = (await B.api((g) => g.fight())).guard;
+  check(gB2.log.some((l) => l.t === 'parried') && reeled > 0, `B's guard, caught in its parry window, parries A's jab (${gB2.log.at(-1)?.t}) and A reels on A's screen (${reeled} frames left when seen)`);
   const errsA = await A.api((g) => g.errors), errsB = await B.api((g) => g.errors);
   for (const e of [...errsA, ...errsB]) errors.push(e);
   await A.page.context().close();

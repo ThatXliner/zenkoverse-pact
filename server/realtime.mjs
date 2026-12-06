@@ -414,6 +414,14 @@ export function attachRealtime(httpServer, { latency = 0, log = console.log } = 
         send(target.ws, { type: 'struck', hit: id, by: p.id, amount, from: vec(m.from) ?? p.state?.p ?? [0, 0, 0], knock: num(m.knock, 0, 30), lift: num(m.lift, 0, 15), ...(melee ? { m: melee } : {}) });
         return;
       }
+      case 'parried': {
+        // The target of a pending bare-hand hit parried it: its thrower reels on their own screen.
+        const h = room.pending.get(Number(m.hit));
+        if (!h || h.target !== p.id) return;
+        const by = room.players.get(h.by);
+        if (by?.ws) send(by.ws, { type: 'parried', by: p.id });
+        return;
+      }
       case 'resolve': {
         const h = room.pending.get(Number(m.hit));
         if (!h || h.target !== p.id) return;

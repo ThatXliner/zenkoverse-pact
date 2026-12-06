@@ -221,6 +221,8 @@ export interface FightView {
   // Cancels (issue #131): each one, the loan waiting on a hit, whether the
   // cancel's dash is running, and the aura meter with every gain and spend,
   // what the HUD's bars show, and the rules.
+  // The player held by the other side (issue #132): hitstun and a parried reel left, and the combo it is in.
+  held: { stun: number; reel: number; combo: { hits: number; stun: number } };
   cancels: CancelLog[];
   loan: { amount: number; left: number } | null;
   rushing: boolean;
@@ -238,7 +240,12 @@ export interface FightView {
   };
 }
 
-export interface BodyView { key: string; state: string; reel: number; hp: number; at: [number, number, number]; guardBroken: number; hitstun: number; evade: number; combo: { hits: number; stun: number; damage: number } }
+// `level` and `hands` are its CPU level and its guard, parry and dodge (issue #132).
+export interface BodyView {
+  key: string; state: string; reel: number; hp: number; at: [number, number, number]; guardBroken: number; hitstun: number; evade: number; combo: { hits: number; stun: number; damage: number };
+  level: number; attackCd: number;
+  hands: { state: string; frame: number | null; meter: number; parrying: boolean; up: boolean; dodge: number | null; evading: boolean; counter: number; log: { tick: number; t: string; slip?: boolean }[]; stance: string | null; skill: Record<string, unknown> } | null;
+}
 
 export interface NetView {
   id: number | null;
@@ -404,7 +411,14 @@ export function installDebug(game: Game): void {
     },
     fight() {
       const m = game.fight, f = game.aura.field;
-      const body = (e: Enemy): BodyView => ({ key: e.key, state: e.state, reel: e.reel, hp: e.hp, at: [e.position.x, e.position.y, e.position.z], guardBroken: e.guardBroken, hitstun: e.hitstun, evade: e.evade, combo: { ...e.combo } });
+      const body = (e: Enemy): BodyView => {
+        const d = e.defence, s = d?.state;
+        return {
+          key: e.key, state: e.state, reel: e.reel, hp: e.hp, at: [e.position.x, e.position.y, e.position.z], guardBroken: e.guardBroken, hitstun: e.hitstun, evade: e.evade, combo: { ...e.combo },
+          level: e.level, attackCd: e.attackCd,
+          hands: d && s ? { state: s.kind, frame: 'frame' in s ? s.frame : null, meter: d.meter, parrying: d.parrying, up: d.up, dodge: d.dodge, evading: d.evading, counter: d.counterLeft, log: d.log.map((l) => ({ ...l })), stance: e.avatar.stance, skill: { ...d.skill, taste: { ...d.skill.taste } } } : null,
+        };
+      };
       return {
         tick: m.tick, blow: m.current, next: m.nextBlow, thrown: m.thrown,
         strike: { cost: m.strikeCost, ok: m.canStrike, pool: f.pool, state: f.state, left: f.left },
@@ -416,6 +430,7 @@ export function installDebug(game: Game): void {
         scales: { hitstun: FIGHT.hitstunScale, blockstun: FIGHT.blockstunScale, endLag: FIGHT.endLagScale, startup: FIGHT.startupScale },
         scaleAt: Array.from({ length: 14 }, (_, i) => comboScale(i)),
         cap: FIGHT.comboStunCap,
+        held: { stun: m.stun, reel: m.reel, combo: { ...m.combo } },
         cancels: m.cancels.map((c) => ({ ...c })), loan: m.loan && { ...m.loan }, rushing: game.player.rushing,
         meter: (() => {
           const el = document.querySelector<HTMLElement>('.aura-meter .bars');

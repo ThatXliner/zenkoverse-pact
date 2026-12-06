@@ -87,8 +87,13 @@ export const FIGHT = {
 
   // A body's half-width, for the cone's reach and edge.
   body: 0.36,
-  // A boss takes this share of a bare-hand blow, and runs on its posture instead of hitstun.
-  bossShare: 0.6,
+  // A boss once took 60% of a bare-hand blow and ran on its posture instead
+  // of hitstun (step 1). With enemies on the player's rules (issue #132) that
+  // crutch is gone: a boss takes the whole blow and its hitstun, the combo
+  // cap frees it as it frees anyone, and its cast's windup shrugs off a light
+  // blow as the player's does (`castArmorHits`). What makes a boss hard is
+  // its level: it guards, parries and dodges. Its posture still answers
+  // Technique blows, which deal no hitstun.
 
   // Z (issue #130): hold to block, tap to parry, as in Fluid. A hand guard,
   // apart from Aura Expansion on F. It covers the front: `guardArc` radians
@@ -177,6 +182,20 @@ export const FIGHT = {
   // `windupArmor: 'specials'`). Pressing first should win against a jab.
   castArmorHits: 1,
 
+  // Enemies on the player's rules (issue #132). An enemy's blow holds the
+  // player in hitstun as the player's blows hold an enemy: its authored
+  // frames (AttackDef.hitstun) times `hitstunScale`, with the same combo cap.
+  // Once the cap bursts the player free, enemy blows pass through for
+  // `burstFrames`.
+  //
+  // An enemy guards, parries and dodges on the same frames as the player:
+  // the same arc, meter, blockstun, break, parry window and whiff lag, and
+  // dodge. A parry on the player's blow makes the player reel for
+  // `parryStunOnAttacker` frames, and the enemy's next blow on them is a
+  // counter (`parryPunishDamage`). A dodge is a step back off the line,
+  // `dodgeStep` metres, untouchable for the dodge's frames.
+  dodgeStep: 2.2,
+
   // The aura strike costs `cost` of the pool, or `open` of an open field's
   // time. In the body layer the fist is already wrapped: it lands `layer` x
   // density harder. It breaks a guard for `guard` seconds and adds `poise`
@@ -202,6 +221,73 @@ export const FIGHT = {
   // R with a direction held against the aim.
   variants: { toward: 'lungeJab', away: 'backJab' } as const satisfies Record<string, MoveName>,
 } as const;
+
+// CPU levels (issue #132), modelled on Inkbout's (src/game/cpu-skill.ts as of
+// f2991bb), which follow Smash: levels 1 to 9, where 9 plays like a strong
+// person, then 10, which plays past one. Difficulty is how an enemy reads
+// and answers the player, not its health or damage.
+//   react   frames the player's move must be out before the enemy answers
+//           it: 48 at level 1, 27 at 7, 14 at 9 (a strong person), 7 at 10.
+//           Most of the player's lights are out in 3 or 4 frames, so only the
+//           aura strike's 24 and a cast's windup can be answered on sight,
+//           and only at the top: as in Fluid, defence on reaction is rare.
+//   every   frames between decisions.
+//   slip    chance a decision is a sloppy one: any answer, good or not.
+//   late    frames a parry may come off its mark by.
+//   drop    chance to let an opening go: after a block or a parry, when the
+//           player is open, the enemy may not punish.
+//   read    chance, when the player steps into its reach, that the enemy
+//           guards ahead of a blow rather than on sight of one (Inkbout's
+//           anticipation). New players rarely do; a level 9 often does.
+// Levels below 7 carry a new player's taste: they swing, rarely guard, and
+// barely dodge; guarding comes at 1, dodging at 4 and parrying at 7, then
+// grow toward even by Smash's level values.
+export interface SkillRow { react: number; every: number; slip: number; late: number; drop: number; read: number }
+export interface Skill extends SkillRow { level: number; guards: boolean; dodges: boolean; parries: boolean; taste: { guard: number; dodge: number; parry: number } }
+export const CPU = {
+  maxLevel: 10,
+  anchors: {
+    1: { react: 48, every: 26, slip: 0.45, late: 12, drop: 0.95, read: 0.04 },
+    3: { react: 34, every: 18, slip: 0.3, late: 10, drop: 0.8, read: 0.1 },
+    5: { react: 30, every: 16, slip: 0.22, late: 9, drop: 0.68, read: 0.24 },
+    6: { react: 28, every: 15, slip: 0.19, late: 8, drop: 0.62, read: 0.32 },
+    7: { react: 27, every: 14, slip: 0.18, late: 8, drop: 0.6, read: 0.4 },
+    8: { react: 24, every: 13, slip: 0.14, late: 6, drop: 0.5, read: 0.5 },
+    // A strong person: reacts at human speed, misjudges now and then, and wins on reads.
+    9: { react: 14, every: 8, slip: 0.04, late: 3, drop: 0.2, read: 0.65 },
+    // Past a person: sees a move 7 frames in, rethinks 15 times a second, never misjudges.
+    10: { react: 7, every: 4, slip: 0, late: 0, drop: 0, read: 0.8 },
+  } as Record<number, SkillRow>,
+  from: { guard: 1, dodge: 4, parry: 7 },
+  // Smash's level values (Brawl on), 0 at level 1 to 1 at 9: how far a level
+  // has grown out of a new player's habits. They are gone by level 7's value.
+  smash: [0, 0, 0.15, 0.21, 0.31, 0.42, 0.48, 0.6, 0.75, 1, 1],
+  // A new player's taste, against an even 1: they guard and dodge little.
+  newPlayer: { guard: 0.6, dodge: 0.5, parry: 0.5 },
+  // Each enemy's level. Street hands play like new players; the Kuroda
+  // Enforcer and the Master are the top-level tests (#114).
+  roles: { thug: 1, runner: 2, bruiser: 3, husk: 4, hand: 5, kuroda: 9, ancient: 10 } as Record<string, number>,
+  // The rooftop's eight waves: a regular plays at least this level in each.
+  rooftop: [1, 2, 3, 4, 5, 6, 7, 7],
+} as const;
+
+const SKILL_ROWS: (keyof SkillRow)[] = ['react', 'every', 'slip', 'late', 'drop', 'read'];
+const SKILL_FRAMES: ReadonlySet<keyof SkillRow> = new Set(['react', 'every', 'late']);
+// A level's skill: the anchors either side blended, and the taste by Smash's value.
+export function skillAt(level: number): Skill {
+  const n = Math.max(1, Math.min(CPU.maxLevel, Math.round(level)));
+  const keys = Object.keys(CPU.anchors).map(Number);
+  const lo = Math.max(...keys.filter((k) => k <= n)), hi = Math.min(...keys.filter((k) => k >= n));
+  const t = hi === lo ? 0 : (n - lo) / (hi - lo), a = CPU.anchors[lo]!, b = CPU.anchors[hi]!;
+  const row = Object.fromEntries(SKILL_ROWS.map((k) => { const v = a[k] + (b[k] - a[k]) * t; return [k, SKILL_FRAMES.has(k) ? Math.round(v) : v]; })) as unknown as SkillRow;
+  const v = Math.min(1, CPU.smash[n]! / CPU.smash[7]!);
+  const grown = (w: number) => w + (1 - w) * v;
+  return {
+    ...row, level: n,
+    guards: n >= CPU.from.guard, dodges: n >= CPU.from.dodge, parries: n >= CPU.from.parry,
+    taste: { guard: grown(CPU.newPlayer.guard), dodge: grown(CPU.newPlayer.dodge), parry: grown(CPU.newPlayer.parry) },
+  };
+}
 
 export interface Timing { startup: number; active: number; recovery: number; total: number }
 

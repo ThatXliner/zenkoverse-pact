@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { FIGHT } from '../combat/rules';
 import { signal, effect } from '@preact/signals';
 import type { Game } from '../app/game';
 import { toast } from '../app/game';
@@ -79,8 +80,9 @@ export class Techniques {
   def: TechniqueKit = recoil;
   resource = 0;
   strain = 0;
-  charge = 0;
   private cast_: Cast | null = null;
+  // Another key pressed in a cast's windup, waiting for it to fire.
+  private waiting: KeySlot | null = null;
   private cooldown: Record<KeySlot, number> = perSlot(() => 0);
   private struckRecently = 0;
   // A blow landed on the player this frame, for Pacts programmed to fire when struck.
@@ -109,7 +111,7 @@ export class Techniques {
     for (const k of Object.values(KITS)) {
       game.book.registerCatalogue(k.id, k.catalogue, Object.keys(k.shapes));
       if (k.drill) game.drills.register(k.drill);
-      if (hasMax(k)) game.cutscenes.register(k.cutscene.id, () => { if (game.techniqueId !== k.id) game.setTechnique(k.id); this.charge = 1; this.beginMax(); });
+      if (hasMax(k)) game.cutscenes.register(k.cutscene.id, () => { if (game.techniqueId !== k.id) game.setTechnique(k.id); this.charge = Math.max(this.charge, 1); this.beginMax(); });
     }
     effect(() => this.refreshSlots());
   }
@@ -118,7 +120,7 @@ export class Techniques {
     this.def = KITS[id];
     this.resource = this.def.resource.startsFull ? this.def.resource.max : this.def.resource.start ?? 0;
     this.strain = 0;
-    this.charge = 0;
+    this.game.aura.meter = 0;
     this.reset();
     this.refreshSlots();
   }
@@ -128,6 +130,7 @@ export class Techniques {
   // kit's passive only runs while it is selected, so nothing else would.
   reset(): void {
     this.cast_ = null;
+    this.waiting = null;
     this.sign = SIGN_IDLE;
     // A blow taken as the last scene ended (a defeat) is not one in the next:
     // a Pact programmed to fire when struck would fire on the first frame.
@@ -154,6 +157,7 @@ export class Techniques {
   // Drops the cast in flight, for an Aura Clash that locks the player. The
   // sign and the kits' own state stay.
   interrupt(): void {
+    this.waiting = null;
     if (!this.cast_) return;
     if (this.cast_.held) this.def.effects.release?.(this.cast_.ctx);
     this.cast_ = null;
@@ -161,6 +165,20 @@ export class Techniques {
   }
 
   get casting(): boolean { return this.cast_ !== null; }
+
+  // Maximum Output's charge, in Qs: the aura meter (src/combat/aura.ts) over
+  // what Q costs. 1 is one Q ready; the meter holds two.
+  get charge(): number { return this.game.aura.meter / FIGHT.superCost; }
+  set charge(v: number) { this.game.aura.meter = THREE.MathUtils.clamp(v * FIGHT.superCost, 0, FIGHT.meterMax); }
+
+  // Whether the cast in flight can be cancelled (issue #131): it has fired
+  // (its first active frame), and it is not held, since a held cast is a
+  // stance that ends when its key is let go.
+  get cancellable(): boolean { const c = this.cast_; return !!c && c.fired && !c.held; }
+  // The cast in flight is in its windup: not fired yet.
+  get windingUp(): boolean { const c = this.cast_; return !!c && !c.fired; }
+  // Whether the cast in flight hit anything.
+  get connected(): boolean { return (this.cast_?.result?.hits ?? 0) > 0; }
   get current(): Cast | null { return this.cast_; }
   get signing(): boolean { return this.sign.kind === 'signing'; }
 
@@ -269,13 +287,21 @@ export class Techniques {
   cast(slot: KeySlot, force = false): boolean {
     const g = this.game;
     if (this.signing) return false;
-    if ((this.cast_ || this.tool.busy) && !force) return false;
+    // A cast that has fired cancels into another (issue #131); its own key waits for it.
+    const from = this.cast_;
+    const cancel = !force && !!from && this.cancellable && from.slot !== slot;
+    if (((from && !cancel) || this.tool.busy) && !force) {
+      // Pressed in the cast's own windup: it comes out as that cast fires.
+      if (from && !from.fired && from.slot !== slot) this.waiting = slot;
+      return false;
+    }
     if (this.sealed > 0) { toast('Your Technique is sealed', 'bad'); return false; }
     if (this.cooldown[slot] > 0 && !force) return false;
     const pact = this.pactFor(slot);
     const kind = this.kindOf(slot);
     if (!kind) return false;
     if (kind === 'max' && this.charge < (g.combat.flags.overextension ? 0.5 : 1) && !force) { toast('Maximum Output is not ready', 'bad'); return false; }
+    if (cancel && kind === 'max') return false;
     const refusal = this.refuses(pact);
     if (refusal && !force) { toast(refusal, 'bad'); return false; }
     const met = this.triggerMet(pact);
@@ -284,6 +310,15 @@ export class Techniques {
     if (cost.resource > this.resource + 1e-3 && kind !== 'max') {
       if (g.combat.flags.bloodDraw) cost.health += 5;
       else { toast(`Not enough ${this.def.resource.name}`, 'bad'); return false; }
+    }
+    // Out of a cast that has fired, or out of a blow past its first live
+    // frame, this cast is a cancel (issue #131): it winds up in half the time.
+    // A blow still winding up is only dropped.
+    let windup = 1;
+    if (kind !== 'max' && !force) {
+      const into = g.fight.cancelInto('cast');
+      if (into === 'short') return false;
+      if (into === 'cancel') windup = FIGHT.cancelWindup;
     }
     // A primed cast skips its wind-up and carries the sign's boost. Maximum
     // Output always plays its full sign in the cutscene, boosted or not.
@@ -322,7 +357,7 @@ export class Techniques {
     const gestureSet = this.def.gestures[shape] ?? this.def.gestures[kind] ?? this.def.gestures.primary!;
     const gesture = pick(gestureSet, variant);
     // Inside an open aura field the player senses and acts faster (issue #4).
-    const speed = (1 + g.mastery.get(this.def.id, 'speed') * 0.7) * (variant === 'long' ? 1 : 1.15) * g.aura.castSpeed;
+    const speed = (1 + g.mastery.get(this.def.id, 'speed') * 0.7) * (variant === 'long' ? 1 : 1.15) * g.aura.castSpeed / windup;
     const held = restriction(pact ?? ({ clauses: [] } as unknown as Pact), 'duration') === 'held' || !!(!pact && kind === 'secondary' && this.def.effects.hold) || this.def.shapes[shape]?.held !== undefined;
     // A Maximum Output's sign is already playing in its cutscene, timed to this beat.
     const cut = kind === 'max' && g.cutscenes.active;
@@ -330,7 +365,6 @@ export class Techniques {
     this.cast_ = { slot, ctx, t: 0, impactAt: gesture.impactAt / speed, duration: gesture.duration / speed, fired: false, held, atLeast: this.def.shapes[shape]?.held ?? 0 };
     if (!cut) g.audio.play(this.def.audio[shape] ?? this.def.audio[kind] ?? this.def.audio.primary, { pitch: variant === 'none' ? 1.15 : 1 });
     this.cooldown[slot] = this.def.shapes[shape]?.cooldown ?? KIND_DEFS[kind].cooldown;
-    if (kind === 'max') this.charge = 0;
     ctx.wagered = this.wagers.declare(pact, ctx);
     // A Maximum Output's cutscene letters its own title.
     const shout = kind !== 'max' && this.declarations.cast(pact, ctx.wagered);
@@ -358,7 +392,7 @@ export class Techniques {
       if (r.moveLock) g.player.moveLock = Math.max(g.player.moveLock, r.moveLock);
       // The odds a Wager is called against are measured in `wagers.fire`.
       if (c.ctx.kind !== 'max') g.book.observe('multiTargetFraction', (r.hits ?? 0) >= 2 ? 1 : 0, 0.02);
-      if ((r.hits ?? 0) > 0) { this.charge = Math.min(1, this.charge + 0.08 * (r.hits ?? 1)); g.mastery.gainPassive(this.def.id, 'precision', 0.006); }
+      if ((r.hits ?? 0) > 0) g.mastery.gainPassive(this.def.id, 'precision', 0.006);
       else if (c.ctx.kind !== 'max') g.book.observe('longRangeFraction', c.ctx.aim && c.ctx.aim.distanceTo(c.ctx.origin) > 8 ? 1 : 0);
     }
     const risk = pact?.clauses.find((k) => k.kind === 'risk');
@@ -444,6 +478,8 @@ export class Techniques {
     if (c) {
       c.t += dt;
       if (!c.fired && c.t >= c.impactAt) this.fire(c);
+      // A key pressed in the windup comes out as a cancel once it fires.
+      if (c.fired && this.waiting && this.cast_ === c) { const w = this.waiting; this.waiting = null; this.cast(w); }
       if (c.fired && c.held) {
         const down = inp.isDown(c.slot) || c.t < c.impactAt + c.atLeast;
         if (down && this.resource > 0) { this.def.effects.hold?.(c.ctx, dt); this.resource = Math.max(0, this.resource - dt * this.def.resource.max * (this.def.resource.holdDrain ?? 0.12)); }
@@ -545,12 +581,14 @@ export class Techniques {
       end: (resolved) => {
         this.cast_ = null;
         // Ended before the blow (the server refused it, the scene ended): the charge comes back.
-        if (!resolved) this.charge = Math.max(this.charge, charge);
+        if (!resolved) g.aura.meter = Math.max(g.aura.meter, charge * FIGHT.superCost);
         g.net?.endMax();
       },
     });
     if (!ok) return false;
-    this.charge = 0;
+    // Q spends a bar of the aura meter (issue #131).
+    // Overextended, it is cast short of one and spends what there is.
+    if (!g.aura.spend(FIGHT.superCost, 'max')) g.aura.spend(g.aura.meter, 'max');
     this.maxAt = performance.now();
     g.net?.beginMax(def, partner, yaw);
     return true;

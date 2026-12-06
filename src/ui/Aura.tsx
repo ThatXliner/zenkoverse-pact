@@ -7,6 +7,7 @@ import { PICKS, type Pick } from '../net/clash';
 import { drillUi } from '../drills/drills';
 import { meleeUi } from '../combat/fight';
 import { FIGHT } from '../combat/rules';
+import { techUi } from '../techniques/techniques';
 import './aura.css';
 
 const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
@@ -36,7 +37,28 @@ export function AuraMeter() {
       <span class={`sub ${showSub ? 'on' : ''}`} title="Refinement sets how dense and strong your field is. Its potential falls as your Technique is broader and as you inscribe more Pacts.">
         Refinement <b>{pct(tr.refinement)}</b> of potential <b>{pct(tr.potential)}</b>{capped ? ` · trained ${pct(tr.trained)}, held by potential` : ''}
       </span>
+      <MeterBars />
       {f.guardBroken && <span class="broken">Guard broken: blows land harder</span>}
+    </div>
+  );
+}
+
+// The aura meter (issue #131): two bars under the pool that only the fight
+// fills, by hits dealt and taken. A full bar lights in the aura's colour and
+// flashes once as it fills; Q (Maximum Output) spends one. Folded away until
+// there is something in it.
+function MeterBars() {
+  const m = auraUi.meter.value;
+  const flash = useMoved(String(m.filled), 900);
+  const n = Math.round(FIGHT.meterMax / FIGHT.meterBar);
+  const full = Math.floor(m.value / FIGHT.meterBar + 1e-6);
+  return (
+    <div class={`bars ${m.value > 0.5 ? 'on' : ''} ${flash ? 'filled' : ''}`} data-meter={Math.round(m.value)} data-full={full} title={`Aura meter: hits fill it. ${keyLabel('max')} spends a bar.`}>
+      {Array.from({ length: n }, (_, i) => {
+        const f = Math.max(0, Math.min(1, (m.value - i * FIGHT.meterBar) / FIGHT.meterBar));
+        return <i key={i} class={f >= 1 - 1e-6 ? 'full' : ''}><b style={{ width: `${f * 100}%` }} /></i>;
+      })}
+      <span class="q">{full > 0 && techUi.slots.value.max?.kind === 'max' ? `${keyLabel('max')} ×${full}` : ''}</span>
     </div>
   );
 }

@@ -132,6 +132,46 @@ export const FIGHT = {
   dodgeRecovery: 4,
   dodgeCooldown: 16,
 
+  // Cancels (issue #131), as in Fluid. Once a move has had its first active
+  // frame (a blow's first live frame, a cast's release), any other action
+  // takes over: a blow, a cast, the guard, or a fresh direction. A move's own
+  // button cancels it only once it has connected, so mashing a whiff does
+  // not restart it; a light that connected chains into the next for free
+  // (`chainOnHit`). Fluid found that cost was never what made cancelling
+  // feel bad; distance and time were. So cancels are free, on a hit and on a
+  // whiff, and a cancel is a loan: whatever it cost comes back if a hit lands
+  // within `cancelLoanFrames`. The costs stay rules, in aura meter, so a
+  // ruleset can charge for them again.
+  cancelCost: 0,
+  cancelOnWhiffCost: 0,
+  cancelLoanFrames: 45,
+  // A move started by a cancel winds up in this share of its windup, so it
+  // can catch what the last move hit before it flies out of reach.
+  cancelWindup: 0.5,
+  // A heavy (or a cast) cancelled into a fresh direction dashes that way at
+  // this many times the walk for `cancelDashFrames`, then settles to a walk.
+  // Heavy, dash, heavy links only because of this (Fluid: 5 of 6 fighters
+  // at 1.8x, 0 of 6 with a plain run; 2.4x overshot). Lights are left out:
+  // they chain on hit already, and the feet walk through them anyway.
+  cancelDash: 1.8,
+  cancelDashFrames: 10,
+
+  // The aura meter (issue #131): Fluid's meter, kept in the aura. Dealing
+  // damage fills it `meterGainDealt` a point, taking it `meterGainTaken`; a
+  // blow on a guard gives the attacker `meterGainBlocked` and the guard
+  // `meterGainGuarded` a point, and a parry gives `parryMeterGain`. Health
+  // here is 100 a body, close to a stock's worth of Fluid's %, so the
+  // numbers carry over: about 83 dealt, a thug and a bit, fills a bar.
+  // It holds two bars; Q (Maximum Output) spends one.
+  meterMax: 200,
+  meterBar: 100,
+  meterGainDealt: 1.2,
+  meterGainTaken: 0.8,
+  meterGainBlocked: 0.5,
+  meterGainGuarded: 0.3,
+  parryMeterGain: 30,
+  superCost: 100,
+
   // A Technique cast's windup takes this many light blows for their damage
   // and still comes out; a heavy blow, or one light more, stops it (Fluid's
   // `windupArmor: 'specials'`). Pressing first should win against a jab.
@@ -166,9 +206,10 @@ export const FIGHT = {
 export interface Timing { startup: number; active: number; recovery: number; total: number }
 
 // A move's frames under the rules: a light is out on frame 1 when lights are
-// instant, and windups and recoveries take their scales.
-export function timing(m: MoveDef): Timing {
-  const startup = m.kind === 'light' && FIGHT.instantLights ? 1 : Math.max(1, Math.round(m.startup * FIGHT.startupScale));
+// instant, and windups and recoveries take their scales. `windup` is the
+// share of its windup this one runs: FIGHT.cancelWindup for a move a cancel started.
+export function timing(m: MoveDef, windup = 1): Timing {
+  const startup = m.kind === 'light' && FIGHT.instantLights ? 1 : Math.max(1, Math.round(m.startup * FIGHT.startupScale * windup));
   const recovery = Math.round(m.recovery * FIGHT.endLagScale);
   return { startup, active: m.active, recovery, total: startup + m.active + recovery };
 }

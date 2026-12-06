@@ -16,12 +16,16 @@ import { FieldView } from './fieldView';
 import { Clash } from './clash';
 import { fieldReading } from '../drills/fieldReading';
 import { MOVES } from './moves';
+import { FIGHT } from './rules';
 
 export interface AuraReadout { state: FieldState; pool: number; left: number; holds: number; ended: FieldEnd | null; guardBroken: boolean }
 export interface AuraTraining { refinement: number; trained: number; potential: number; breadth: number; pacts: number }
 export const auraUi = {
   field: signal<AuraReadout>({ state: 'ready', pool: 1, left: 0, holds: 0, ended: null, guardBroken: false }),
   training: signal<AuraTraining>({ refinement: 0, trained: 0, potential: 1, breadth: 1, pacts: 0 }),
+  // The aura meter (issue #131): its fill, 0 to FIGHT.meterMax, and when a
+  // bar last filled (Date.now()), for the HUD's flash.
+  meter: signal({ value: 0, filled: 0 }),
 };
 
 type Owner = Enemy | RemotePlayer;
@@ -40,6 +44,7 @@ const CLASH_FILL = 0.35;
 const GATHER = 0.3;
 const SETTLE = 0.4;
 const DUST = 0x9c8b72;
+const UP = new THREE.Vector3(0, 1, 0);
 // A sensed player's blow is ruled as a lane this wide along their aim.
 const SENSE_LANE = 1.2;
 
@@ -80,6 +85,13 @@ export class Aura {
   private sensedBlows: SensedBlow[] = [];
   // How many other players' blows the field has sensed, for the checks.
   sensedCount = 0;
+  // The aura meter (issue #131), Fluid's meter: hits dealt and taken fill
+  // it, two bars deep, and Q spends a bar. It is apart from the pool, which
+  // F and X draw on and which refills by itself; the meter fills only from
+  // the fight. It lasts the run, as the Maximum Output ring did.
+  meter = 0;
+  // Every gain and spend, for the checks.
+  readonly meterLog: { t: 'gain' | 'spend' | 'refund'; n: number; why: string; at: number; tick: number }[] = [];
 
   constructor(private game: Game) {
     // The layer wraps the body and, in first person, the arms in view.
@@ -317,6 +329,42 @@ export class Aura {
     this.guardBroken = Math.max(this.guardBroken, guard);
   }
 
+  // Hits fill the meter. A bar that fills shows on the HUD, rings once on
+  // the body in the aura's colour, and gives a quiet chime.
+  gain(n: number, why: string): void {
+    if (n <= 0) return;
+    const g = this.game, bars = Math.floor(this.meter / FIGHT.meterBar + 1e-6);
+    const was = this.meter;
+    this.meter = Math.min(FIGHT.meterMax, this.meter + n);
+    if (this.meter === was) return;
+    this.note('gain', this.meter - was, why);
+    if (Math.floor(this.meter / FIGHT.meterBar + 1e-6) > bars) {
+      const me = g.player.position;
+      g.vfx.ring(me.clone().setY(me.y + 0.08), this.colorOf(null), 0.4, 1.5, 0.45, UP, 0.8);
+      g.audio.play('sign.primed', { gain: 0.8 });
+      auraUi.meter.value = { value: this.meter, filled: Date.now() };
+    }
+  }
+
+  // Spends `n` of the meter if there is that much.
+  spend(n: number, why: string): boolean {
+    if (this.meter + 1e-6 < n) return false;
+    this.meter = Math.max(0, this.meter - n);
+    if (n > 0) this.note('spend', n, why);
+    return true;
+  }
+
+  // A cancel's loan, paid back by a hit (src/combat/fight.ts).
+  refund(n: number): void {
+    this.meter = Math.min(FIGHT.meterMax, this.meter + n);
+    this.note('refund', n, 'loan');
+  }
+
+  private note(t: 'gain' | 'spend' | 'refund', n: number, why: string): void {
+    this.meterLog.push({ t, n, why, at: this.meter, tick: this.game.fight.tick });
+    if (this.meterLog.length > 64) this.meterLog.shift();
+  }
+
   reset(): void {
     if (this.pushing) this.game.avatar.stance = null;
     this.shaping = this.pushing = false;
@@ -405,6 +453,7 @@ export class Aura {
     if (cur.state !== f.state || Math.abs(cur.pool - f.pool) > 0.004 || Math.abs(cur.left - f.left) > 0.05 || cur.ended !== f.ended || cur.guardBroken !== broken || cur.holds !== holds) {
       auraUi.field.value = { state: f.state, pool: f.pool, left: Math.max(0, f.left), holds, ended: f.ended, guardBroken: broken };
     }
+    if (auraUi.meter.value.value !== this.meter) auraUi.meter.value = { ...auraUi.meter.value, value: this.meter };
     const t = g.techniqueId;
     const tr = { refinement: this.refinement(t), trained: g.mastery.get(t, 'refinement'), potential: this.potential(t), breadth: this.breadth(t), pacts: this.pacts(t) };
     const c = auraUi.training.value;

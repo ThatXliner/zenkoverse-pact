@@ -41,7 +41,7 @@ import type { AudioView } from '../audio/audio';
 import { CUES, isCue, type Cue } from '../audio/cues';
 import type { EyeId } from '../eyes/registry';
 import { eyeUi } from '../eyes/ui';
-import { meleeUi, type BlowLog } from '../combat/fight';
+import { meleeUi, type BlowLog, type CancelLog } from '../combat/fight';
 import { FIGHT, blockstunOf, comboScale, stunOf, timing } from '../combat/rules';
 import { guardUi, type GuardLog } from '../combat/guard';
 import { yardUi, type FrameCard } from '../combat/yard';
@@ -149,6 +149,10 @@ export interface DebugApi {
   fight(): FightView;
   // Refills the pool at once, so a check need not wait out a recovery.
   auraReady(): void;
+  // Sets fight rules (src/combat/rules.ts) for the rest of the page, as
+  // Inkbout's playtest overrides do: `rules({ cancelCost: 20 })`. Returns
+  // what they were.
+  rules(patch: Record<string, number | boolean>): Record<string, number | boolean>;
   // The online room as the multiplayer check reads it: this player, the
   // others as drawn here, and the hits sent and health changes heard.
   net(): NetView | null;
@@ -200,7 +204,7 @@ export interface AuraView {
 
 export interface FightView {
   tick: number;
-  blow: { name: string; frame: number; landed: boolean } | null;
+  blow: { name: string; frame: number; landed: boolean; startup: number } | null;
   next: string;
   thrown: number;
   strike: { cost: number; ok: boolean; pool: number; state: string; left: number };
@@ -214,6 +218,14 @@ export interface FightView {
   scaleAt: number[];
   cap: number;
   remotes: { id: number; gesture: string | null; performing: boolean }[];
+  // Cancels (issue #131): each one, the loan waiting on a hit, whether the
+  // cancel's dash is running, and the aura meter with every gain and spend,
+  // what the HUD's bars show, and the rules.
+  cancels: CancelLog[];
+  loan: { amount: number; left: number } | null;
+  rushing: boolean;
+  meter: { value: number; log: { t: string; n: number; why: string; at: number; tick: number }[]; hud: { value: number | null; full: number | null; label: string | null }; charge: number };
+  cancelRules: Record<string, number>;
   // The hand guard (src/combat/guard.ts): what it is doing, its meter, the
   // dodge's frame, whether strikes pass through now, the parried body still
   // open to a counter, every strike's outcome, what the HUD shows, and the
@@ -384,6 +396,12 @@ export function installDebug(game: Game): void {
       return { loop: !!c.loop, net: !!c.net, recorded: c.layers.flatMap((l) => ('s' in l ? [[...l.s]] : [])), synths: c.layers.filter((l) => 'syn' in l).length };
     },
     auraReady() { if (!game.aura.field.open) game.aura.field.reset(); },
+    rules(patch) {
+      const r = FIGHT as unknown as Record<string, number | boolean>;
+      const was = Object.fromEntries(Object.keys(patch).map((k) => [k, r[k]!]));
+      Object.assign(r, patch);
+      return was;
+    },
     fight() {
       const m = game.fight, f = game.aura.field;
       const body = (e: Enemy): BodyView => ({ key: e.key, state: e.state, reel: e.reel, hp: e.hp, at: [e.position.x, e.position.y, e.position.z], guardBroken: e.guardBroken, hitstun: e.hitstun, evade: e.evade, combo: { ...e.combo } });
@@ -398,6 +416,12 @@ export function installDebug(game: Game): void {
         scales: { hitstun: FIGHT.hitstunScale, blockstun: FIGHT.blockstunScale, endLag: FIGHT.endLagScale, startup: FIGHT.startupScale },
         scaleAt: Array.from({ length: 14 }, (_, i) => comboScale(i)),
         cap: FIGHT.comboStunCap,
+        cancels: m.cancels.map((c) => ({ ...c })), loan: m.loan && { ...m.loan }, rushing: game.player.rushing,
+        meter: (() => {
+          const el = document.querySelector<HTMLElement>('.aura-meter .bars');
+          return { value: game.aura.meter, log: game.aura.meterLog.map((l) => ({ ...l })), charge: game.techniques.charge, hud: { value: el ? Number(el.dataset.meter) : null, full: el ? Number(el.dataset.full) : null, label: el?.querySelector('.q')?.textContent ?? null } };
+        })(),
+        cancelRules: { cost: FIGHT.cancelCost, whiff: FIGHT.cancelOnWhiffCost, loan: FIGHT.cancelLoanFrames, windup: FIGHT.cancelWindup, dash: FIGHT.cancelDash, dashFrames: FIGHT.cancelDashFrames, max: FIGHT.meterMax, bar: FIGHT.meterBar, dealt: FIGHT.meterGainDealt, taken: FIGHT.meterGainTaken, blocked: FIGHT.meterGainBlocked, guarded: FIGHT.meterGainGuarded, parry: FIGHT.parryMeterGain, super: FIGHT.superCost },
         remotes: game.net ? [...game.net.remotes.values()].map((r) => ({ id: r.id, gesture: r.gestureKey, performing: r.avatar.performing })) : [],
         guard: (() => {
           const gd = m.guard, s = gd.state;

@@ -7,6 +7,7 @@ import { damageProp } from '../techniques/kits/shared';
 import type { CueName } from '../audio/cues';
 import { FIGHT, advantage, comboScale, stunOf, timing, type MoveDef, type MoveName, type Timing } from './rules';
 import { Guard } from './guard';
+import { PlayerController } from '../player/controller';
 
 // Bare hands, on the rules in src/combat/rules.ts (issue #114). R is the
 // light: a short windup, and pressed again it chains jab, cross, hook, the
@@ -31,6 +32,14 @@ import { Guard } from './guard';
 // A Technique cast's windup shrugs off one light blow from an enemy
 // (FIGHT.castArmorHits): it takes the damage and still comes out. A heavy
 // blow, or one more, stops it.
+//
+// Cancels (issue #131): once the player's own move, a blow or a Technique
+// cast, has had its first active frame, any other action takes over at once.
+// R and X throw their blow, LMB and RMB cast, Z raises the guard, and a fresh
+// direction out of the aura strike or a cast dashes that way. The move a
+// cancel starts winds up in half its time. A press made in the move's own
+// windup waits for its first active frame. Cancels are free; what one costs
+// (FIGHT.cancelCost, in aura meter) is a loan a hit pays back.
 
 export const meleeUi = {
   // When an aura strike was refused for want of aura (Date.now()).
@@ -47,7 +56,7 @@ const SOUND: Record<MoveName, { swing: CueName; hit: CueName }> = {
   strike: { swing: 'melee.gather', hit: 'melee.strike' },
 };
 
-interface Blow { def: MoveDef; tm: Timing; frame: number; dir: THREE.Vector3; hit: Set<Enemy>; landed: boolean; drew: boolean; sparkT: number }
+interface Blow { def: MoveDef; tm: Timing; frame: number; dir: THREE.Vector3; hit: Set<Enemy>; landed: boolean; drew: boolean; sparkT: number; blocked: boolean }
 // One line per body a blow hit, or one with no target when it hit nothing.
 // `frame` is the blow's frame it connected on, `scale` the combo's share,
 // `stun` the hitstun it dealt, `adv` the frames the attacker is ahead after it.
@@ -56,9 +65,24 @@ export interface BlowLog { blow: MoveName; target: string | null; amount: number
 // A press waiting for the hands, and the move it chose when made. One made
 // in the freeze of a blow of this player's landing (`waits`) keeps until
 // that blow is over, however long it runs.
-interface Press { kind: 'light' | 'heavy'; held: 'toward' | 'away' | null; left: number; waits: Blow | null }
+// One made in the windup of this player's own move (`windup`, the blow or
+// the cast) keeps until that move's first active frame.
+interface Press { kind: 'light' | 'heavy'; held: 'toward' | 'away' | null; left: number; waits: Blow | null; windup: object | null }
+
+// A cancel, for the checks: the move it ended and on which frame, what it
+// went into, whether the move had connected, what it cost, and the windup
+// share of the move it started.
+export interface CancelLog { tick: number; from: string; frame: number; into: CancelInto; connected: boolean; cost: number; windup: number }
+export type CancelInto = 'light' | 'heavy' | 'cast' | 'guard' | 'dash';
+// What a cancel came to: none (no move of the player's), a windup dropped
+// for a cast, a cancel, the meter short of its cost, or wait for the first
+// active frame.
+export type CancelResult = 'none' | 'drop' | 'cancel' | 'short' | 'wait';
+// The player's own move, as the cancel rules see it.
+interface Own { from: string; frame: number; active: boolean; connected: boolean; light: boolean; windup: object | null }
 
 const INK = 0x17110c;
+const DIRS = ['forward', 'back', 'left', 'right'] as const;
 const UP = new THREE.Vector3(0, 1, 0);
 export const STEP = 1 / FIGHT.hz;
 
@@ -80,6 +104,15 @@ export class Fight {
   // Every blow thrown and what it hit, for the checks and the dummy's card.
   readonly log: BlowLog[] = [];
   thrown = 0;
+  // Every cancel, and a cancel's cost still waiting to be paid back by a hit.
+  readonly cancels: CancelLog[] = [];
+  loan: { amount: number; left: number } | null = null;
+  // Fight frames since a direction key was last pressed.
+  private stepAge = 99;
+  // The cancel's dash in flight: frames left, for its afterimages.
+  private dashLeft = 0;
+  private ghostT = 0;
+  private wordAt = -1;
 
   constructor(private game: Game) { this.guard = new Guard(game); }
 
@@ -91,7 +124,7 @@ export class Fight {
     const d = this.aimDir();
     return Math.atan2(-d.x, -d.z);
   }
-  get current(): { name: MoveName; frame: number; landed: boolean } | null { return this.blow && { name: this.blow.def.name, frame: this.blow.frame, landed: this.blow.landed }; }
+  get current(): { name: MoveName; frame: number; landed: boolean; startup: number } | null { return this.blow && { name: this.blow.def.name, frame: this.blow.frame, landed: this.blow.landed, startup: this.blow.tm.startup }; }
   get nextBlow(): MoveName { return FIGHT.chain[this.chainLeft > 0 || this.blow ? this.step : 0]!; }
 
   // What the aura strike would cost now, as a share of what the meter shows, and whether there is that much.
@@ -103,6 +136,8 @@ export class Fight {
     this.step = 0;
     this.chainLeft = 0;
     this.queued = null;
+    this.loan = null;
+    this.dashLeft = 0;
     this.guard.reset();
   }
 
@@ -138,10 +173,87 @@ export class Fight {
     g.techniques.interrupt();
   }
 
-  // Whether the hands are free for a blow.
+  // Whether the hands are free for a blow, but for the player's own move,
+  // which a cancel can end.
   private free(): boolean {
     const g = this.game;
-    return !g.cutscenes.active && !g.techniques.casting && !g.techniques.signing && !g.aura.pushing && !g.aura.clash.active && !g.net?.downed;
+    return !g.cutscenes.active && !g.techniques.signing && !g.aura.pushing && !g.aura.clash.active && !g.net?.downed;
+  }
+
+  // The player's own move: the blow in flight, or a Technique cast. A held
+  // cast is a stance its key ends, not a move to cancel.
+  private own(): Own | null {
+    const b = this.blow, t = this.game.techniques, c = t.current;
+    if (b) return { from: b.def.name, frame: b.frame, active: b.frame >= b.tm.startup, connected: b.hit.size > 0 || b.blocked, light: b.def.kind === 'light', windup: b.frame < b.tm.startup ? b : null };
+    if (c && !(c.fired && c.held)) return { from: 'cast', frame: Math.round(c.t * FIGHT.hz), active: c.fired, connected: t.connected, light: false, windup: c.fired ? null : c };
+    return null;
+  }
+
+  // The move a press made now would wait for: the player's own one still winding up.
+  private windupNow(): object | null { return this.own()?.windup ?? null; }
+
+  // Ends the player's own move for `into` (issue #131). Past its first
+  // active frame it is a cancel: it pays its cost from the aura meter (a
+  // loan a hit within FIGHT.cancelLoanFrames pays back), shows, and is
+  // logged. A blow still winding up is only dropped for a cast, as any
+  // windup is (a cast never waits on the hands); anything else waits.
+  cancelInto(into: CancelInto): CancelResult {
+    const g = this.game, o = this.own();
+    if (!o) return 'none';
+    if (!o.active) {
+      if (into !== 'cast' || !this.blow) return 'wait';
+      this.cancel();
+      return 'drop';
+    }
+    const cost = o.connected ? FIGHT.cancelCost : FIGHT.cancelOnWhiffCost;
+    if (!g.aura.spend(cost, 'cancel')) { this.deny(); return 'short'; }
+    if (cost > 0) this.loan = { amount: cost, left: FIGHT.cancelLoanFrames };
+    if (this.blow) this.cancel(); else g.techniques.interrupt();
+    this.cancels.push({ tick: this.tick, from: o.from, frame: o.frame, into, connected: o.connected, cost, windup: into === 'guard' || into === 'dash' ? 1 : FIGHT.cancelWindup });
+    if (this.cancels.length > 64) this.cancels.shift();
+    this.showCancel(into);
+    return 'cancel';
+  }
+
+  // A hit of the player's landed (src/combat/combat.ts): it pays back a cancel's loan.
+  landed(): void {
+    if (!this.loan) return;
+    this.game.aura.refund(this.loan.amount);
+    this.loan = null;
+  }
+
+  // A cancel shows as the move snapping off: a ring of the aura at the waist
+  // and the word, small; the hands flare in first person. A dash shows
+  // itself (see `present`).
+  private showCancel(into: CancelInto): void {
+    const g = this.game, me = g.player.position, color = g.aura.colorOf(null);
+    g.vfx.ring(me.clone().setY(me.y + 1.0), color, 0.25, 0.95, 0.16, UP, 0.85);
+    g.vfx.ring(me.clone().setY(me.y + 1.0), INK, 0.2, 0.7, 0.12, UP, 0.7);
+    if (g.cam.isFirst) g.hands.flare(color, 0.8);
+    g.audio.play('cloth.turn', { pitch: 1.35 });
+    if (into !== 'dash' && g.clock.time - this.wordAt > 0.6) {
+      this.wordAt = g.clock.time;
+      g.combat.number(me.clone().add(new THREE.Vector3(0, 1.9, 0)), 'Cancel', '#d8d2c6', false);
+    }
+  }
+
+  // A fresh direction out of the aura strike or a cast, past its first
+  // active frame: the move ends and the feet dash that way, FIGHT.cancelDash
+  // times the walk for FIGHT.cancelDashFrames. Lights are left out, as in
+  // Fluid: they chain on hit, and the feet walk through them anyway.
+  private dashCancel(): void {
+    const g = this.game, o = this.own(), wish = g.player.wish;
+    if (!o || !o.active || o.light || this.queued || wish.lengthSq() < 0.01) return;
+    if (this.cancelInto('dash') !== 'cancel') return;
+    this.stepAge = 99;
+    const dir = wish.clone().setY(0).normalize();
+    g.player.cancelDash(dir, FIGHT.cancelDash * PlayerController.WALK, FIGHT.cancelDashFrames / FIGHT.hz);
+    this.dashLeft = FIGHT.cancelDashFrames;
+    this.ghostT = 0;
+    const me = g.player.position;
+    g.vfx.trail([me.clone().setY(me.y + 0.1).addScaledVector(dir, -0.4), me.clone().setY(me.y + 0.1).addScaledVector(dir, 0.5), me.clone().setY(me.y + 0.1).addScaledVector(dir, 1.3)], INK, 0.3, 0.18);
+    g.cam.kick({ fov: 5 });
+    g.audio.play('dash', { gain: 0.65, pitch: 1.15 });
   }
 
   // Per rendered frame: presses are read here, and the fight steps as many
@@ -158,15 +270,18 @@ export class Fight {
     if (live) {
       // The freeze of a blow of this player's that just landed.
       const waits = g.clock.frozen && this.blow && this.blow.hit.size > 0 ? this.blow : null;
-      if (inp.hit('punch')) this.queued = { kind: 'light', held: this.held(), left: FIGHT.bufferFrames, waits };
+      const windup = this.windupNow();
+      if (inp.hit('punch')) this.queued = { kind: 'light', held: this.held(), left: FIGHT.bufferFrames, waits, windup };
       if (inp.hit('strike')) {
-        if (this.canStrike) this.queued = { kind: 'heavy', held: this.held(), left: FIGHT.bufferFrames, waits };
+        if (this.canStrike) this.queued = { kind: 'heavy', held: this.held(), left: FIGHT.bufferFrames, waits, windup };
         else this.deny();
       }
+      if (DIRS.some((d) => inp.hit(d))) this.stepAge = 0;
     }
     this.acc = Math.min(this.acc + dt, STEP * 4);
     while (this.acc >= STEP - 1e-6) { this.acc -= STEP; this.frame(); }
     if (this.blow) this.flare();
+    this.present(g.clock.raw);
     // The guard has the feet's pace and the dash for the next frame.
     g.player.canDash = this.guard.canDash;
     g.player.guardScale = this.guard.up ? FIGHT.guardWalk : 1;
@@ -176,18 +291,26 @@ export class Fight {
   // One fixed frame: every body's hitstun counts down, a waiting press
   // tries to start, and the blow in flight runs its frame.
   private frame(): void {
+    const g = this.game, t = g.techniques;
     this.tick++;
-    for (const e of this.game.targets()) e.fightFrame();
+    for (const e of g.targets()) e.fightFrame();
     if (!this.blow && this.chainLeft > 0) this.chainLeft--;
-    const b = this.blow;
-    this.guard.frame(this.tick, this.free() && !b, b && b.frame < b.tm.startup ? () => this.cancel() : null);
+    if (this.loan && --this.loan.left <= 0) this.loan = null;
+    if (this.dashLeft > 0) this.dashLeft--;
+    const o = this.own();
+    // Z in a windup takes the move back; Z once it is out cancels it.
+    const windup = o && !o.active ? () => { if (this.blow) this.cancel(); else t.interrupt(); } : null;
+    const out = o && o.active ? () => this.cancelInto('guard') === 'cancel' : null;
+    this.guard.frame(this.tick, this.free() && !o && !t.casting, windup, out);
     const q = this.queued;
     if (q) {
       if (q.waits && q.waits !== this.blow) q.waits = null;
+      if (q.windup && q.windup !== this.windupNow()) q.windup = null;
       if (this.tryStart(q)) this.queued = null;
       // A press made in a parry waits for it: the punish was pressed in it.
-      else if (!q.waits && this.guard.state.kind !== 'parry' && --q.left <= 0) this.queued = null;
+      else if (!q.waits && !q.windup && this.guard.state.kind !== 'parry' && --q.left <= 0) this.queued = null;
     }
+    if (this.stepAge < 99) { if (this.stepAge <= FIGHT.bufferFrames) this.dashCancel(); this.stepAge++; }
     if (this.blow) this.advance(this.blow);
   }
 
@@ -207,29 +330,46 @@ export class Fight {
 
   private tryStart(p: Press): boolean {
     if (!this.free() || this.guard.busy) return false;
-    const b = this.blow;
-    // A light that landed goes straight into the chain's next blow.
-    if (b && p.kind === 'light' && FIGHT.chainOnHit && b.def.kind === 'light' && b.hit.size > 0 && b.frame >= b.tm.startup) this.end(b);
+    const b = this.blow, o = this.own();
+    // A held cast is the hands' until its key is let go.
+    if (!o && this.game.techniques.casting) return false;
+    let windup = 1;
+    if (o) {
+      if (!o.active) return false;
+      if (p.kind === 'heavy' && !this.canStrike) { this.deny(); return true; }
+      // A move's own button waits for it unless it connected; a light that
+      // landed goes straight into the chain's next blow, free.
+      const mine = b !== null && (p.kind === 'light') === (b.def.kind === 'light');
+      if (mine && !o.connected) return false;
+      if (mine && p.kind === 'light' && FIGHT.chainOnHit) this.end(b);
+      else {
+        const r = this.cancelInto(p.kind);
+        if (r === 'short') return true;
+        if (r !== 'cancel') return false;
+        windup = FIGHT.cancelWindup;
+      }
+    }
     if (this.blow) return false;
     if (p.kind === 'heavy') {
       if (!this.canStrike) { this.deny(); return true; }
-      this.begin(FIGHT.moves.strike);
+      this.begin(FIGHT.moves.strike, windup);
       this.step = 0;
       return true;
     }
     const i = this.chainLeft > 0 ? this.step : 0;
     // A variant takes the chain's first place: the press after it is the cross.
     const variant = p.held ? FIGHT.variants[p.held] : null;
-    this.begin(FIGHT.moves[variant ?? FIGHT.chain[i]!]);
+    this.begin(FIGHT.moves[variant ?? FIGHT.chain[i]!], windup);
     this.step = variant ? 1 : (i + 1) % FIGHT.chain.length;
     return true;
   }
 
-  private begin(def: MoveDef): void {
+  // `windup` is the share of its windup the blow runs: FIGHT.cancelWindup when a cancel started it.
+  private begin(def: MoveDef, windup = 1): void {
     const g = this.game;
-    const dir = this.aimDir(), tm = timing(def);
+    const dir = this.aimDir(), tm = timing(def, windup);
     this.blowFacing = Math.atan2(-dir.x, -dir.z);
-    this.blow = { def, tm, frame: 0, dir, hit: new Set(), landed: false, drew: false, sparkT: 0 };
+    this.blow = { def, tm, frame: 0, dir, hit: new Set(), landed: false, drew: false, sparkT: 0, blocked: false };
     this.chainLeft = 0;
     this.thrown++;
     // The feet carry the blow: in through its active frames, or back out through its recovery.
@@ -354,6 +494,16 @@ export class Fight {
     this.log.push(line);
     if (this.log.length > 64) this.log.shift();
     g.yard.observe(line, e, b.tm);
+  }
+
+  // Per rendered frame: the cancel's dash trails afterimages in the aura's
+  // colour while it runs (the dodge's are pale), and in first person the fists flare.
+  private present(dt: number): void {
+    const g = this.game;
+    if (this.dashLeft <= 0) return;
+    const color = g.aura.colorOf(null);
+    if (g.cam.isFirst) g.hands.flare(color, 0.6);
+    else if ((this.ghostT -= dt) <= 0) { this.ghostT = 0.035; g.vfx.afterimage(g.avatar.root, color, 0.24, false); }
   }
 
   // Each frame of a blow, for the eye: an aura strike's fist fills with the

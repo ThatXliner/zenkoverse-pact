@@ -219,7 +219,6 @@ function release(ctx: AbilityContext): void {
   if (hits) {
     g.clock.hitStop(0.04 + 0.05 * c);
     if (c > 0.9) g.renderer.impactFrame(1, new THREE.Color(COLOR));
-    g.techniques.charge = Math.min(1, g.techniques.charge + 0.08 * hits);
   }
 }
 

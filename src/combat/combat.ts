@@ -80,6 +80,10 @@ export class Combat {
     e.hurt(final, { from: opts.from, knock: opts.knock, lift: opts.lift, stagger: eye.stagger || opts.stagger, melee: opts.melee, hitstun: opts.hitstun, poise: opts.poise });
     this.eyes.landed(e, final);
     g.drills.struck(e, final);
+    // Dealing damage fills the aura meter, but not a Maximum Output's own blow
+    // (issue #131), and a hit pays back a cancel's loan.
+    if (!g.cutscenes.active) g.aura.gain(final * FIGHT.meterGainDealt, 'dealt');
+    if (final > 0) g.fight.landed();
     this.quiet = 0;
     // A tick of a held current (Electro's line) is one of many a second: it
     // shows its number but leaves the stop, the shake and the thud to the kit.
@@ -154,7 +158,7 @@ export class Combat {
     g.cam.kick({ fov: -4, pitch: opts.from ? 0.02 : 0 });
     if (opts.self) g.audio.play('hurt.self'); else g.audio.play('hurt', { weight: Math.min(1, a / 40) });
     if (!opts.self && !opts.pierce && g.aura.reinforce < 0.9) g.audio.play('hit.guarded');
-    if (!opts.self) { if (!opts.melee) this.invuln = 0.35; g.techniques.struck(); g.techniques.charge = Math.min(1, g.techniques.charge + a / 220); }
+    if (!opts.self) { if (!opts.melee) this.invuln = 0.35; g.techniques.struck(); g.aura.gain(a * FIGHT.meterGainTaken, 'taken'); }
     g.book.observe('lowHealthFraction', this.hp / this.maxHp < 0.35 ? 1 : 0);
     if (this.hp <= 0 && !g.net) this.defeat();
     return a;

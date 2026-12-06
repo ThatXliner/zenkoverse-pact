@@ -62,6 +62,10 @@ export class PlayerController {
   // A step driven into a blow (src/combat/fight.ts): this velocity on top of
   // the walk for `left` seconds, so the body arrives as the fist does.
   private drive = { v: new THREE.Vector3(), left: 0 };
+  // A cancel into a direction (src/combat/fight.ts): the feet go at this
+  // velocity for `left` seconds, then settle back to the walk. No untouchable
+  // frames and no cooldown: it is the fight's cancel, not the dodge.
+  private rush = { v: new THREE.Vector3(), left: 0 };
   private coyote = 0;
   private stepPhase = 0;
   private mantleT = 0;
@@ -103,11 +107,22 @@ export class PlayerController {
     this.drive.left = seconds;
   }
 
+  // The cancel's dash: `dir` (flat) at `speed` m/s for `seconds`.
+  cancelDash(dir: THREE.Vector3, speed: number, seconds: number): void {
+    if (this.footing.kind === 'plant' || this.footing.kind === 'cling') return;
+    this.rush.v.copy(dir).setY(0).normalize().multiplyScalar(speed);
+    this.rush.left = seconds;
+  }
+  get rushing(): boolean { return this.rush.left > 1e-4; }
+  // The walk's pace before the sprint and every slowing, in m/s.
+  static readonly WALK = 4.1;
+
   teleport(p: THREE.Vector3): void {
     this.position.copy(p);
     this.velocity.set(0, 0, 0);
     this.push.set(0, 0, 0);
     this.drive.left = 0;
+    this.rush.left = 0;
     // A mantle under way would carry the body back to its ledge.
     this.mantleT = 0;
     this.body.setNextKinematicTranslation({ x: p.x, y: p.y + PLAYER_HEIGHT / 2, z: p.z });
@@ -130,7 +145,7 @@ export class PlayerController {
     this.wish.copy(wish);
     if (this.wish.lengthSq() > 1) this.wish.normalize();
     const footing = this.footing;
-    const targetSpeed = (wantsSprint ? 6.6 : 4.1) * this.speedScale * this.fieldScale * this.guardScale;
+    const targetSpeed = (wantsSprint ? 6.6 : PlayerController.WALK) * this.speedScale * this.fieldScale * this.guardScale;
     const planar = new THREE.Vector3(this.velocity.x, 0, this.velocity.z);
     // Reversing at speed, the body has to brake its own weight first: the
     // pivot takes a beat longer than starting from a standstill.
@@ -145,6 +160,10 @@ export class PlayerController {
     }
     if (footing.kind === 'cling') planar.set(footing.climb.x, 0, footing.climb.z);
 
+    if (this.rush.left > 1e-4) {
+      this.rush.left -= dt;
+      planar.copy(this.rush.v);
+    }
     if (this.dashTimer > 0) {
       this.dashTimer -= dt;
       planar.copy(this.dashDir).multiplyScalar(13.5);

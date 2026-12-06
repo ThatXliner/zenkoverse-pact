@@ -266,11 +266,10 @@ function scorch(g: Game, p: Puff, h: number, big: boolean): void {
   }
 }
 
-// Fire the user's vapour set burning on others fills the Maximum Output ring, as a landed blow does.
+// Fire the user's vapour set burning on others trains precision, as a landed
+// blow does. Its damage fills the aura meter through hitEnemy.
 function charge(g: Game, hits: number): void {
   if (g.techniqueId !== 'fuel') return;
-  const t = g.techniques;
-  t.charge = Math.min(1, t.charge + 0.06 * hits);
   g.mastery.gainPassive('fuel', 'precision', 0.004 * hits);
 }
 

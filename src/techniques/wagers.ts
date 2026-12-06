@@ -147,7 +147,7 @@ export class Wagers {
   private reward(o: Open): void {
     const g = this.game, t = g.techniques;
     for (const { reward, amount: n } of o.stake.payouts) {
-      if (reward === 'charge') t.charge = Math.min(1, t.charge + n);
+      if (reward === 'charge') t.charge += n;
       if (reward === 'refill') t.resource = Math.min(t.def.resource.max, t.resource + n * t.def.resource.max);
       if (reward === 'aura') g.aura.field.fill(n);
       if (reward === 'mend' && !g.net) {

@@ -105,8 +105,9 @@ export class Guard {
   }
 
   // One fixed frame. `free` is whether the hands could start a blow; `windup`
-  // is the blow in flight while it is still winding up, which Z takes back.
-  frame(tick: number, free: boolean, windup: (() => void) | null): void {
+  // takes back the player's move (a blow or a cast) while it is still winding
+  // up, and `out` cancels it once it is out (issue #131), true when it did.
+  frame(tick: number, free: boolean, windup: (() => void) | null, out: (() => boolean) | null = null): void {
     const g = this.game;
     if (this.grace > 0) this.grace--;
     if (this.dodge !== null && ++this.dodge > FIGHT.dodgeIFrames + FIGHT.dodgeRecovery) this.dodge = null;
@@ -140,8 +141,10 @@ export class Guard {
         this.state = s.fresh && s.frame <= FIGHT.parryTap ? { kind: 'parry', frame: s.frame } : { kind: 'down' };
         return;
       case 'down':
-        // Z while a blow winds up takes it back for the guard.
+        // Z while a move winds up takes it back for the guard; once the move
+        // is out, Z cancels it into the guard.
         if (windup && pending && age === 0 && FIGHT.guardCancelWindup) windup();
+        else if (out && pending && age === 0) { if (!out()) return; }
         else if (!free || this.busy) return;
         if (this.held) {
           // A fresh press parries from the frame it was pressed; one held on through something else only blocks.
@@ -206,6 +209,7 @@ export class Guard {
     const g = this.game, me = g.player.position;
     this.state = { kind: 'down' };
     this.grace = FIGHT.parryGraceFrames;
+    g.aura.gain(FIGHT.parryMeterGain, 'parry');
     const at = me.clone().add(new THREE.Vector3(0, 1.25, 0)).lerp(s.from.clone().setY(me.y + 1.25), 0.3);
     if (s.by) {
       const push = s.by.position.clone().sub(me).setY(0);
@@ -233,6 +237,7 @@ export class Guard {
     const stun = blockstunOf(s.damage);
     this.state = { kind: 'blockstun', left: stun };
     this.meter += s.damage * FIGHT.guardFillPerBlockedDamage;
+    g.aura.gain(s.damage * FIGHT.meterGainGuarded, 'guarded');
     const away = me.clone().sub(s.from).setY(0);
     if (away.lengthSq() > 1e-4) away.normalize();
     g.player.shove(away.clone().multiplyScalar(Math.min(4.5, 1.5 + s.damage * 0.12)));

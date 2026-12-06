@@ -273,6 +273,37 @@ await tile();
 await strip('lighter-in-own-vapour');
 const own = await fuel();
 check(own.tally.lit >= 1 && (await hp()) < hpIn, `struck while she stands in her own vapour, the fire burns her: ${hpIn} to ${Math.round(await hp())}`);
+// Held lit: T kept down past the flick, the flame stays at her hand, and a
+// trail laid meanwhile lands burning, from past arm's reach out to the body.
+await stage([2, 0, 10], 'top');
+const torch = await body('thug', [2, 0, 4.6]);
+const torchHp = (await enemy(torch)).hp;
+await mortal();
+const hpLit = await hp();
+await aimAt((await enemy(torch)).at);
+await key('KeyT', true);
+await step(30);
+check((await hands()).lit && (await fuel()).tally.lit === 0, 'T held past the flick keeps the lighter lit in her hand, and nothing is tossed');
+await click('left');
+// Frames from the trail landing (after the cast's wind-up) to its first flame.
+let landed = -1, firstBurn = -1;
+for (let f = 0; f < 40 && firstBurn < 0; f++) { await step(1); const v = await fuel(); if (landed < 0 && v.puffs.length) landed = f; if (v.tally.lit > 0) firstBurn = f; }
+await step(10);
+await tile([2, 0, 7]);
+const torched = await fuel();
+check(landed >= 0 && firstBurn - landed <= 2 && torched.tally.lit >= 5, `the trail laid with the lighter lit burns as it lands: ${torched.tally.lit} puffs lit, the first ${firstBurn - landed} frames after it lands`);
+for (let f = 0; f < 60; f++) await step(1);
+await tile([2, 0, 6]);
+check((await enemy(torch)).hp < torchHp, `the body at the end of it burns: ${torchHp} to ${Math.round((await enemy(torch)).hp)}`);
+check((await hp()) === hpLit, `the lit trail starts past arm's reach, so it does not burn her (${Math.round(await hp())} of ${hpLit})`);
+// More vapour laid with the lighter lit: the residue fills, and her hands go up.
+for (let k = 0; k < 3 && !(await fuel()).alight; k++) { await refill(); await aimAt([2 + (k - 1) * 2, 0, 5]); await click('left'); await settle(); }
+await tile();
+await strip('lighter-kept-lit');
+check((await fuel()).alight, `with the lighter held lit, residue past the mark sets her hands alight (residue ${(await fuel()).residue.toFixed(2)})`);
+await key('KeyT', false);
+await step(4);
+check(!(await hands()).lit, 'let go of T, the lighter goes out');
 await api((g) => g.god(true));
 // The lighter in the hand: first person, and the body seen from the front
 // right, as another player would see it.

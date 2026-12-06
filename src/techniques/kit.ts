@@ -91,7 +91,13 @@ export interface KitTool {
   gesture: string;
   // Why it cannot be used here and now, or null.
   refuses?(game: Game): string | null;
-  use(game: Game): void;
+  // At the gesture's impact. `held` is true when the key is still down then
+  // and the tool can be kept going (`keep`).
+  use(game: Game, held: boolean): void;
+  // Each frame the key stays down after a held use; false ends it early.
+  keep?(game: Game, dt: number): boolean;
+  // The key is let up, or `keep` ended it, or the run was reset.
+  drop?(game: Game): void;
 }
 
 export interface AbilityContext {

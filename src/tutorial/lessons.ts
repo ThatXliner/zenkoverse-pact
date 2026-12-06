@@ -204,5 +204,14 @@ export const LESSONS: Record<TechniqueId, Lesson> = {
       line: () => `Step out of your vapour, then ${keyLabel('tool')} at the dummy. Your lighter does what the Technique can't.`,
       done: by('tool'),
     },
+    {
+      id: 'fuel.kept-lit', title: 'Kept lit', jp: '灯',
+      dummy: true,
+      line: (r) => r.ev.has('kept-lit')
+        ? `Keep holding ${keyLabel('tool')} and ${keyPhrase('primary')} at the dummy. It burns where it lands. If the Residue gauge fills, your hands catch too.`
+        : `Hold ${keyLabel('tool')} to keep the lighter lit. Whatever you lay while it burns catches as it leaves your hand.`,
+      // The dummy burned in vapour laid with the lighter held lit.
+      done: (r) => r.ev.has('lit-laid') && hurt(r),
+    },
   ] },
 };
